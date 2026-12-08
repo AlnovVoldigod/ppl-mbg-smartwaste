@@ -1,18 +1,33 @@
 import { defineConfig } from 'vite';
 import laravel from 'laravel-vite-plugin';
-import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
     plugins: [
         laravel({
-            input: ['resources/css/app.css', 'resources/js/app.js'],
+            input: [
+                'resources/css/app.css',
+                'resources/js/app.js',
+                'resources/js/maps-gl.js',
+            ],
             refresh: true,
         }),
-        tailwindcss(),
     ],
-    server: {
-        watch: {
-            ignored: ['**/storage/framework/views/**'],
+    optimizeDeps: {
+        include: ['maplibre-gl', 'three'],
+    },
+    build: {
+        chunkSizeWarningLimit: 900,
+        rollupOptions: {
+            output: {
+                manualChunks(id) {
+                    if (id.includes('node_modules/three')) {
+                        return 'vendor-three';
+                    }
+                    if (id.includes('node_modules/maplibre-gl')) {
+                        return 'vendor-maplibre';
+                    }
+                },
+            },
         },
     },
 });

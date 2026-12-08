@@ -10,59 +10,15 @@ class Menu extends Model
 {
     use HasFactory;
 
-    /**
-     * Nama tabel di database.
-     *
-     * @var string
-     */
-    protected $table = 'menus';
-
-    /**
-     * Kolom yang dapat diisi secara massal.
-     *
-     * @var list<string>
-     */
     protected $fillable = [
-        'nama',
-        'deskripsi',
-        'kategori',
-        'komponen_menu',
-        'kalori_estimasi',
+        'name',
+        'category',
+        'packaging_type',
+        'description',
     ];
 
-    /**
-     * Konversi tipe data atribut.
-     *
-     * @return array<string, string>
-     */
-    protected function casts(): array
+    public function productions(): HasMany
     {
-        return [
-            'kalori_estimasi' => 'integer',
-        ];
-    }
-
-    /**
-     * Riwayat produksi yang menggunakan menu ini.
-     */
-    public function produksis(): HasMany
-    {
-        return $this->hasMany(Produksi::class);
-    }
-
-    /**
-     * Alias relasi produksi.
-     */
-    public function produksi(): HasMany
-    {
-        return $this->hasMany(Produksi::class);
-    }
-
-    /**
-     * Accessor alias nama_menu -> nama.
-     */
-    public function getNamaMenuAttribute(): string
-    {
-        return $this->attributes['nama'] ?? '';
+        return $this->hasMany(Production::class);
     }
 }

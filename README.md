@@ -1,81 +1,66 @@
-# 🥗 MBG SmartWaste (Sistem Monitoring Sisa Pangan & Sampah Kemasan MBG)
+<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
 
-> **Proyek Pasangan Pembelajaran Lapangan (PPL)**  
-> **Tema**: GovTech & Sustainable Nutrition (SDG 12: *Responsible Consumption and Production*)  
-> **Status**: Laporan Progres Sprint 1 — Fondasi Sistem & Antarmuka UI/UX Dasar
+<p align="center">
+<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
+<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
+<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
+<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
+</p>
 
----
+## About Laravel
 
-## 📌 Deskripsi Proyek
-**MBG SmartWaste** adalah sistem informasi berbasis web presisi tinggi untuk memantau sirkularitas dan meminimalisasi pemborosan pangan (*food waste*) serta sampah kemasan anorganik pada program nasional **Makan Bergizi Gratis (MBG)**. Platform ini menghubungkan tiga pemangku kepentingan utama:
-1. **Satuan Pelayanan Pemenuhan Gizi (SPPG)**: Dapur produksi dan distribusi menu MBG.
-2. **Sekolah Penerima**: Titik konsumsi dan pencatatan sisa porsi makanan (*plate waste*).
-3. **Admin & Monitoring Pusat**: Pengawas kebijakan gizi, audit kepatuhan, dan analitik sirkularitas.
+Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
 
----
+- [Simple, fast routing engine](https://laravel.com/docs/routing).
+- [Powerful dependency injection container](https://laravel.com/docs/container).
+- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
+- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
+- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
+- [Robust background job processing](https://laravel.com/docs/queues).
+- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
 
-## 🛠️ Tech Stack
-- **Framework Backend**: Laravel 12 (PHP 8.2+)
-- **UI / Frontend**: Blade Views, Tailwind CSS v4, Heroicons
-- **Micro-Reactivity**: Alpine.js (State management reaktif tanpa full-page reload)
-- **Data Visualization**: Chart.js (Grafik tren, komposisi, dan peringkat)
-- **Database**: SQLite (Development) / MySQL / PostgreSQL (Production)
+Laravel is accessible, powerful, and provides tools required for large, robust applications.
 
----
+## Learning Laravel
 
-## 🎯 Status Progres Sprint 1: Fondasi & UI/UX Dasar
+Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
 
-| Kode PBI | Modul / Fitur | Status Sprint 1 | Keterangan |
-|:---|:---|:---:|:---|
-| **PBI-01** | Master Data SPPG & Wilayah Kerja |  Selesai | CRUD dasar & visualisasi card |
-| **PBI-02** | Master Data Sekolah Penerima MBG |  Selesai | Registrasi unit & integrasi kuota siswa |
-| **PBI-03** | Master Data Resep & Menu Pangan Bergizi |  Selesai | Komposisi gizi & estimasi kalori |
-| **PBI-04** | Form Input Produksi Harian SPPG |  Selesai | Form menu, jam kemas, uji suhu layak |
-| **PBI-13** | Dashboard Monitoring Pusat (UI & Metrik) |  Selesai | 4 KPI Cards, Waste Rate Badge, Chart.js |
-| **PBI-LAYOUT**| Master Layout Shell & Role-Aware Navigation |  Selesai | Sidebar gradasi emerald, role switcher, datepicker |
-| **PBI-MICRO** | Interaktivitas Mikro Alpine.js |  Selesai | Dynamic multi-row form, state toggles |
+You may also try the [Laravel Bootcamp](https://bootcamp.laravel.com), where you will be guided through building a modern Laravel application from scratch.
 
----
+If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
 
-## 🚀 Panduan Menjalankan Proyek Lokal
+## Laravel Sponsors
 
-### 1. Prasyarat
-- PHP >= 8.2 & Composer
-- Node.js >= 18.x & NPM
-- Ekstensi SQLite / MySQL aktif
+We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the [Laravel Partners program](https://partners.laravel.com).
 
-### 2. Instalasi & Menjalankan
-```bash
-# Salin konfigurasi lingkungan
-cp .env.example .env
+### Premium Partners
 
-# Pasang dependensi PHP dan Node.js
-composer install
-npm install
+- **[Vehikl](https://vehikl.com/)**
+- **[Tighten Co.](https://tighten.co)**
+- **[WebReinvent](https://webreinvent.com/)**
+- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
+- **[64 Robots](https://64robots.com)**
+- **[Curotec](https://www.curotec.com/services/technologies/laravel/)**
+- **[Cyber-Duck](https://cyber-duck.co.uk)**
+- **[DevSquad](https://devsquad.com/hire-laravel-developers)**
+- **[Jump24](https://jump24.co.uk)**
+- **[Redberry](https://redberry.international/laravel/)**
+- **[Active Logic](https://activelogic.com)**
+- **[byte5](https://byte5.de)**
+- **[OP.GG](https://op.gg)**
 
-# Generate Application Key
-php artisan key:generate
+## Contributing
 
-# Migrasi skema database & pasang seeder simulasi
-php artisan migrate --seed
+Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
 
-# Kompilasi aset antarmuka (Tailwind CSS & Alpine.js)
-npm run build
+## Code of Conduct
 
-# Jalankan server lokal
-php artisan serve
-```
+In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
 
-Akses browser pada alamat: **`http://127.0.0.1:8000`**
+## Security Vulnerabilities
 
----
+If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
 
-## 🎨 Palet Warna & Desain Sistem
-- **Brand Primary**: Deep Emerald (`#065F46`) & Mint Eco (`#10B981`)
-- **Indikator Waste Rate**:
-  -  **Aman** (`< 5%`): Hijau Emerald
-  -  **Perlu Evaluasi** (`5% - 10%`): Kuning Amber
-  -  **Kritis** (`> 10%`): Merah Crimson
+## License
 
----
-*Tim Pengembang MBG SmartWaste — Sprint 1 Milestone Review (2026).*
+The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).

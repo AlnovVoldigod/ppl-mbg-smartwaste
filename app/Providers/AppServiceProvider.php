@@ -2,10 +2,14 @@
 
 namespace App\Providers;
 
-use App\Models\Penerimaan;
-use App\Models\SampahKemasan;
-use App\Models\SisaPangan;
-use Illuminate\Database\Eloquent\Relations\Relation;
+use App\Models\Distribution;
+use App\Models\DistributionLocation;
+use App\Models\FoodWaste;
+use App\Models\PackagingWaste;
+use App\Models\Production;
+use App\Models\School;
+use App\Models\Sppg;
+use App\Services\DashboardMetricsService;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -23,10 +27,13 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        Relation::morphMap([
-            'penerimaan' => Penerimaan::class,
-            'sisa_pangan' => SisaPangan::class,
-            'sampah_kemasan' => SampahKemasan::class,
-        ]);
+        $invalidateDashboard = static fn () => DashboardMetricsService::invalidate();
+
+        foreach ([Production::class, Distribution::class, FoodWaste::class, PackagingWaste::class, Sppg::class, School::class] as $modelClass) {
+            $modelClass::saved($invalidateDashboard);
+            $modelClass::deleted($invalidateDashboard);
+        }
+
+        DistributionLocation::saved(static fn () => DashboardMetricsService::invalidateGps());
     }
 }

@@ -1,61 +1,116 @@
 <?php
 
+use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DashboardController;
-use App\Http\Controllers\DistribusiController;
-use App\Http\Controllers\LaporanController;
-use App\Http\Controllers\LimbahDapurController;
-use App\Http\Controllers\MasterDataController;
-use App\Http\Controllers\PenerimaanController;
-use App\Http\Controllers\ProduksiController;
-use App\Http\Controllers\SampahKemasanController;
-use App\Http\Controllers\SisaPanganController;
-use App\Http\Controllers\VerifikasiController;
+use App\Http\Controllers\DistributionController;
+use App\Http\Controllers\FoodWasteController;
+use App\Http\Controllers\MenuController;
+use App\Http\Controllers\PackagingWasteController;
+use App\Http\Controllers\ProductionController;
+use App\Http\Controllers\RecommendationController;
+use App\Http\Controllers\ReportController;
+use App\Http\Controllers\SchoolController;
+use App\Http\Controllers\SchoolReceiptController;
+use App\Http\Controllers\SppgController;
+use App\Http\Controllers\UserController;
 use Illuminate\Support\Facades\Route;
 
-// Redirect root ke dashboard utama
+// Redirect root to dashboard (or login if unauthenticated)
 Route::get('/', function () {
-    return redirect()->route('dashboard.index');
+    return redirect()->route('dashboard');
 });
 
-// 1. Dashboard & API Grafik
-Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard.index');
-Route::get('/api/chart/tren-harian', [DashboardController::class, 'chartTrenHarian'])->name('chart.tren-harian');
-Route::get('/api/chart/ranking-sppg', [DashboardController::class, 'chartRankingSppg'])->name('chart.ranking-sppg');
-Route::get('/api/chart/komposisi-kemasan', [DashboardController::class, 'chartKomposisiKemasan'])->name('chart.komposisi-kemasan');
-Route::get('/admin/monitoring/sisa-pangan', [DashboardController::class, 'monitoringSisaPangan'])->name('admin.monitoring.sisa-pangan');
-Route::get('/admin/monitoring/kemasan', [DashboardController::class, 'monitoringKemasan'])->name('admin.monitoring.kemasan');
+// Static 3D Model (.glb) cached delivery route (fallback / Laravel proxy compatibility)
+Route::get('/models/{filename}', function (string $filename) {
+    $path = public_path('models/' . $filename);
+    abort_unless(is_file($path), 404);
 
-// 2. Portal SPPG (Produksi, Distribusi, Limbah Dapur, Riwayat)
-Route::prefix('sppg')->name('sppg.')->group(function () {
-    Route::get('/riwayat', [ProduksiController::class, 'riwayat'])->name('riwayat');
-    Route::resource('produksi', ProduksiController::class);
-    Route::resource('distribusi', DistribusiController::class);
-    Route::resource('limbah-dapur', LimbahDapurController::class);
+    return response()->file($path, [
+        'Content-Type' => 'model/gltf-binary',
+        'Cache-Control' => 'public, max-age=604800',
+    ]);
+})->where('filename', '[A-Za-z0-9\-_]+\.glb')->name('models.asset');
+
+// Authentication Routes
+Route::middleware('guest')->group(function () {
+    Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
+    Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:5,1')->name('login.post');
 });
 
-// 3. Portal Sekolah (Penerimaan, Sisa Pangan, Sampah Kemasan, Riwayat)
-Route::prefix('sekolah')->name('sekolah.')->group(function () {
-    Route::get('/riwayat', [PenerimaanController::class, 'riwayat'])->name('riwayat');
-    Route::resource('penerimaan', PenerimaanController::class);
-    Route::resource('sisa-pangan', SisaPanganController::class);
-    Route::resource('sampah-kemasan', SampahKemasanController::class);
-});
+Route::post('/logout', [AuthController::class, 'logout'])->name('logout')->middleware('auth');
 
-// 4. Portal Admin (Verifikasi, Laporan, Master Data)
-Route::prefix('admin')->name('admin.')->group(function () {
-    // Verifikasi
-    Route::get('/verifikasi', [VerifikasiController::class, 'index'])->name('verifikasi.index');
-    Route::get('/verifikasi/{id}', [VerifikasiController::class, 'show'])->name('verifikasi.show');
-    Route::put('/verifikasi/{id}', [VerifikasiController::class, 'update'])->name('verifikasi.update');
+// Protected Routes
+Route::middleware('auth')->group(function () {
 
-    // Laporan & Ekspor
-    Route::get('/laporan', [LaporanController::class, 'index'])->name('laporan.index');
-    Route::get('/laporan/export-pdf', [LaporanController::class, 'exportPdf'])->name('laporan.pdf');
-    Route::get('/laporan/export-excel', [LaporanController::class, 'exportExcel'])->name('laporan.excel');
+    // Main Dashboard
+    Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+    Route::get('/weather', \App\Http\Controllers\WeatherController::class)->middleware('throttle:60,1')->name('weather');
 
-    // Master Data (SPPG, Sekolah, Menu)
-    Route::get('/master/{type?}', [MasterDataController::class, 'index'])->name('master.index');
-    Route::post('/master/{type?}', [MasterDataController::class, 'store'])->name('master.store');
-    Route::put('/master/{type}/{id}', [MasterDataController::class, 'update'])->name('master.update');
-    Route::delete('/master/{type}/{id}', [MasterDataController::class, 'destroy'])->name('master.destroy');
+    // Master Data SPPG (CRUD Admin, Read-only others)
+    Route::resource('sppgs', SppgController::class);
+
+    // Master Data Sekolah (CRUD Admin, Read-only others)
+    Route::resource('schools', SchoolController::class);
+
+    // Master Data Menu & Kemasan
+    Route::resource('menus', MenuController::class);
+
+    // Manajemen Pengguna & Role (Admin only)
+    Route::middleware('role:admin')->group(function () {
+        Route::resource('users', UserController::class);
+    });
+
+    // Operasional Produksi SPPG
+    Route::resource('productions', ProductionController::class);
+
+    // Operasional Distribusi & Tracking
+    Route::resource('distributions', DistributionController::class);
+    Route::patch('/distributions/{distribution}/status', [DistributionController::class, 'updateStatus'])->name('distributions.updateStatus');
+
+    // Konfirmasi Penerimaan Sekolah
+    Route::get('/school-receipts', [SchoolReceiptController::class, 'index'])->name('school-receipts.index');
+    Route::post('/school-receipts/{distribution}/confirm', [SchoolReceiptController::class, 'confirm'])->name('school-receipts.confirm');
+
+    // Food Waste Management
+    Route::resource('food-wastes', FoodWasteController::class)->except(['edit', 'update']);
+
+    // Packaging Waste Management & Return Tracking
+    Route::resource('packaging-wastes', PackagingWasteController::class)->except(['destroy']);
+    Route::post('/packaging-wastes/{packagingWaste}/verify', [PackagingWasteController::class, 'verifyReturn'])->name('packaging-wastes.verifyReturn');
+
+    // Rekomendasi Kuota Porsi
+    Route::get('/recommendations', [RecommendationController::class, 'index'])->name('recommendations.index');
+    Route::post('/recommendations/{school}/apply', [RecommendationController::class, 'apply'])->name('recommendations.apply');
+
+    // Export Laporan Formal (PDF & Excel)
+    Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
+    Route::get('/reports/export-pdf', [ReportController::class, 'exportPdf'])->name('reports.exportPdf');
+    Route::get('/reports/export-excel', [ReportController::class, 'exportExcel'])->name('reports.exportExcel');
+
+    // API Rute, Pencarian Global, Timeline & Telemetri GPS (Open-Source + Free-Tier Stack)
+    Route::prefix('api')->group(function () {
+        Route::get('/command-search', \App\Http\Controllers\Api\CommandSearchController::class)->name('api.command-search');
+        Route::get('/route', [\App\Http\Controllers\Api\RouteController::class, 'compute'])->name('api.route');
+        Route::get('/isochrone', [\App\Http\Controllers\Api\RouteController::class, 'isochrone'])->name('api.isochrone');
+        Route::get('/distributions/live-locations', [\App\Http\Controllers\Api\DistributionLocationController::class, 'live'])->name('api.distributions.live');
+        Route::get('/distributions/{distribution}/detail', [DistributionController::class, 'detail'])->name('api.distributions.detail');
+        Route::post('/distributions/{distribution}/location', [\App\Http\Controllers\Api\DistributionLocationController::class, 'store'])->name('api.distribution.location');
+        Route::get('/map-config', function () {
+            return response()->json([
+                'provider' => config('maps.provider', 'auto'),
+                'openfreemap' => config('maps.openfreemap'),
+                'photon_base_url' => config('maps.photon.base_url'),
+                'tomtom_key' => config('maps.tomtom.api_key'),
+                'maptiler_key' => config('maps.maptiler.api_key'),
+                'google_browser_key' => config('maps.google.browser_key'),
+                'google_map_id' => config('maps.google.map_id'),
+                'ors_enabled' => !empty(config('maps.ors.api_key')),
+                'available_models' => [
+                    'van' => file_exists(public_path('models/mbg-van.glb')),
+                ],
+                'bounds' => config('maps.bounds.surabaya_sidoarjo'),
+            ]);
+        })->name('api.map-config');
+    });
+
 });

@@ -1,39 +1,674 @@
-@import 'tailwindcss';
-@plugin '@tailwindcss/forms';
+/* MBG SmartWaste — "Sovereign Ledger" Design System & GPU Motion Engine
+ * Architectural warm alabaster, obsidian ink, deep botanical pine, 1px hairline structure.
+ * 100% GPU-composited motion (transform, opacity, clip-path, stroke-dashoffset).
+ * Map CSS (maplibre-gl) remains dynamically code-split inside map chunks.
+ */
 
-@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
-@source '../../storage/framework/views/*.php';
-@source '../**/*.blade.php';
-@source '../**/*.js';
-
-@theme {
-    --font-sans: 'Plus Jakarta Sans', 'Inter', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
-
-    /* MBG SmartWaste Brand Colors */
-    --color-mbg-emerald: #065F46;
-    --color-mbg-emerald-light: #10B981;
-    --color-mbg-emerald-dark: #064E3B;
-
-    /* Waste Rate Indicator Colors */
-    --color-waste-safe: #059669;
-    --color-waste-warning: #D97706;
-    --color-waste-critical: #DC2626;
+:root {
+    --sl-chrome: #F3F2EE;
+    --sl-paper: #FFFFFF;
+    --sl-tint: #F9F8F5;
+    --sl-subtle: #F1EFEA;
+    --sl-hairline: #E7E5DE;
+    --sl-hairline-strong: #D4D1C7;
+    --sl-ink: #141413;
+    --sl-ink-2: #575651;
+    --sl-ink-3: #8C8A82;
+    --sl-pine: #0D5C46;
+    --sl-pine-hover: #094534;
+    --sl-pine-soft: #EDF5F1;
+    --sl-crimson: #C23030;
+    --sl-amber: #B45309;
+    --sl-spring: cubic-bezier(0.22, 1, 0.36, 1);
+    --sl-sheet: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
-/* Utility for tabular numbers on metric displays */
-@utility tabular-nums {
+/* =====================================================================
+ * 1. Cross-Document View Transitions API
+ * ===================================================================== */
+@view-transition {
+    navigation: auto;
+}
+
+@keyframes slViewOut {
+    from {
+        opacity: 1;
+        transform: translate3d(0, 0, 0);
+    }
+    to {
+        opacity: 0;
+        transform: translate3d(0, -3px, 0);
+    }
+}
+
+@keyframes slViewIn {
+    from {
+        opacity: 0;
+        transform: translate3d(0, 4px, 0);
+    }
+    to {
+        opacity: 1;
+        transform: translate3d(0, 0, 0);
+    }
+}
+
+::view-transition-old(root) {
+    animation: slViewOut 160ms var(--sl-spring) both;
+}
+
+::view-transition-new(root) {
+    animation: slViewIn 200ms var(--sl-spring) both;
+}
+
+/* =====================================================================
+ * 2. Typography, Editorial Scale & Crisp Scrollbars
+ * ===================================================================== */
+html {
+    background-color: var(--sl-chrome);
+    color: var(--sl-ink);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+}
+
+body {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    color: var(--sl-ink);
+    background-color: var(--sl-chrome);
+}
+
+.font-editorial {
+    font-family: 'Instrument Serif', Georgia, serif;
+}
+
+.font-heading,
+h1, h2, h3, h4 {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    letter-spacing: -0.02em;
+}
+
+.font-mono,
+kbd,
+code {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+.tabular-nums,
+table,
+.metric-value {
     font-variant-numeric: tabular-nums;
 }
 
-/* Utility for metric font styling */
-@utility metric-text {
-    font-variant-numeric: tabular-nums;
-    font-weight: 700;
-    letter-spacing: -0.025em;
+::selection {
+    background-color: #DCEFE6;
+    color: #094534;
 }
 
-/* Custom scrollbar for sidebar */
-@utility scrollbar-thin {
-    scrollbar-width: thin;
-    scrollbar-color: #cbd5e1 transparent;
+:focus-visible {
+    outline: 2px solid var(--sl-pine);
+    outline-offset: 2px;
+}
+
+/* Minimalist Hairline Scrollbar */
+::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+::-webkit-scrollbar-thumb {
+    background: #D8D5CC;
+    border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+    background: #B8B4A9;
+}
+
+.no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+    display: none;
+}
+
+.pb-safe {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Subtle Architectural Film Grain (Obsidian Surfaces Only) */
+.sl-grain {
+    position: relative;
+}
+.sl-grain::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.035;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    z-index: 0;
+}
+.sl-grain > * {
+    position: relative;
+    z-index: 1;
+}
+
+/* =====================================================================
+ * 3. Top Route Progress Beam (2px #0D5C46)
+ * ===================================================================== */
+.mbg-route-progress {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 2px;
+    z-index: 140;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 160ms ease;
+    view-transition-name: mbg-route-bar;
+}
+
+.mbg-route-progress.is-active {
+    opacity: 1;
+}
+
+.mbg-route-progress-bar {
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(90deg, #0D5C46 0%, #158062 100%);
+    transform-origin: left center;
+    transform: scaleX(0);
+    transition: transform 240ms var(--sl-spring);
+    will-change: transform;
+}
+
+/* =====================================================================
+ * 4. Architectural Surfaces, Hairline Panels & Tactile Controls
+ * ===================================================================== */
+.sl-workspace {
+    background-color: var(--sl-paper);
+}
+
+@media (min-width: 1024px) {
+    .sl-workspace {
+        border: 1px solid var(--sl-hairline);
+        border-radius: 18px;
+        box-shadow: 0 1px 2px rgba(20, 20, 19, 0.03), 0 10px 28px -18px rgba(20, 20, 19, 0.09);
+    }
+}
+
+.sl-surface {
+    background-color: var(--sl-paper);
+    border: 1px solid var(--sl-hairline);
+    border-radius: 14px;
+    transition: border-color 180ms var(--sl-spring), background-color 180ms ease;
+}
+
+.sl-surface-tinted {
+    background-color: var(--sl-tint);
+    border: 1px solid var(--sl-hairline);
+    border-radius: 14px;
+}
+
+.sl-input {
+    background-color: #FFFFFF;
+    border: 1px solid var(--sl-hairline);
+    color: var(--sl-ink);
+    border-radius: 10px;
+    transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+}
+.sl-input:hover {
+    border-color: var(--sl-hairline-strong);
+}
+.sl-input:focus {
+    outline: none;
+    border-color: var(--sl-pine);
+    box-shadow: 0 0 0 3px rgba(13, 92, 70, 0.11);
+}
+
+/* Tactile Spring Press */
+.btn-press {
+    transition:
+        transform 150ms var(--sl-spring),
+        background-color 160ms ease,
+        border-color 160ms ease,
+        color 160ms ease,
+        box-shadow 160ms ease,
+        opacity 160ms ease;
+}
+
+.btn-press:active {
+    transform: scale(0.975);
+}
+
+.ease-apple-sheet,
+.mbg-sheet-transition {
+    transition-timing-function: var(--sl-sheet) !important;
+    transition-duration: 280ms !important;
+}
+
+/* Primary Buttons */
+.sl-btn-primary {
+    background-color: var(--sl-pine);
+    color: #FFFFFF;
+    border: 1px solid var(--sl-pine);
+    box-shadow: 0 1px 2px rgba(13, 92, 70, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+.sl-btn-primary:hover {
+    background-color: var(--sl-pine-hover);
+    border-color: var(--sl-pine-hover);
+}
+
+.sl-btn-ink {
+    background-color: var(--sl-ink);
+    color: #FFFFFF;
+    border: 1px solid var(--sl-ink);
+    box-shadow: 0 1px 2px rgba(20, 20, 19, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+.sl-btn-ink:hover {
+    background-color: #292927;
+    border-color: #292927;
+}
+
+.sl-btn-secondary {
+    background-color: #FFFFFF;
+    color: var(--sl-ink);
+    border: 1px solid var(--sl-hairline);
+    box-shadow: 0 1px 1px rgba(20, 20, 19, 0.03);
+}
+.sl-btn-secondary:hover {
+    background-color: var(--sl-tint);
+    border-color: var(--sl-hairline-strong);
+}
+
+/* =====================================================================
+ * 5. Linear-Grade Ledger Row Glide & Scroll Shadow
+ * ===================================================================== */
+.sl-row {
+    position: relative;
+    transition: background-color 140ms ease;
+}
+
+.sl-row:hover {
+    background-color: var(--sl-tint);
+}
+
+.sl-row > td:first-child {
+    position: relative;
+}
+
+.sl-row > td:first-child::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 6px;
+    bottom: 6px;
+    width: 2.5px;
+    border-radius: 0 3px 3px 0;
+    background-color: var(--sl-pine);
+    transform: scaleY(0);
+    opacity: 0;
+    transition: transform 200ms var(--sl-spring), opacity 160ms ease;
+}
+
+.sl-row:hover > td:first-child::before {
+    transform: scaleY(1);
+    opacity: 1;
+}
+
+[data-scroll-shadow] {
+    transition: box-shadow 180ms var(--sl-spring);
+}
+
+[data-scroll-shadow].is-scrolled,
+.mbg-sticky-thead.is-scrolled {
+    box-shadow: 0 6px 16px -8px rgba(20, 20, 19, 0.09);
+}
+
+.mbg-sticky-action-col {
+    position: sticky;
+    right: 0;
+    z-index: 5;
+    box-shadow: -10px 0 14px -10px rgba(20, 20, 19, 0.08);
+}
+
+thead .mbg-sticky-action-col {
+    z-index: 15;
+}
+
+.mbg-sticky-form-bar {
+    box-shadow: 0 -8px 24px -12px rgba(20, 20, 19, 0.1);
+}
+
+/* =====================================================================
+ * 6. Editorial Mask Reveal, Tight Stagger & SVG Sparkline Draw
+ * ===================================================================== */
+@keyframes slFadeUp {
+    from {
+        opacity: 0;
+        transform: translate3d(0, 6px, 0);
+    }
+    to {
+        opacity: 1;
+        transform: translate3d(0, 0, 0);
+    }
+}
+
+.animate-fade-up {
+    animation: slFadeUp 220ms var(--sl-spring) both;
+}
+
+html.mbg-motion-ready .sl-mask-reveal {
+    opacity: 0;
+    clip-path: inset(0 0 100% 0);
+    transform: translate3d(0, 12px, 0);
+    transition:
+        opacity 260ms var(--sl-spring),
+        clip-path 380ms var(--sl-spring),
+        transform 380ms var(--sl-spring);
+    will-change: opacity, clip-path, transform;
+}
+
+html.mbg-motion-ready .sl-mask-reveal.is-revealed {
+    opacity: 1;
+    clip-path: inset(0 0 0 0);
+    transform: translate3d(0, 0, 0);
+    will-change: auto;
+}
+
+html.mbg-motion-ready [data-reveal] {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+    transition:
+        opacity 210ms var(--sl-spring),
+        transform 240ms var(--sl-spring);
+    transition-delay: calc(var(--reveal-order, 0) * 32ms);
+    will-change: opacity, transform;
+}
+
+html.mbg-motion-ready [data-reveal].is-revealed {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    will-change: auto;
+}
+
+/* Animated SVG Sparkline Draw-In */
+.sl-spark-line {
+    stroke-dasharray: var(--spark-len, 120);
+    stroke-dashoffset: var(--spark-len, 120);
+    transition: stroke-dashoffset 760ms var(--sl-spring);
+}
+
+.sl-spark-line.is-drawn {
+    stroke-dashoffset: 0;
+}
+
+/* =====================================================================
+ * 7. Physical Spring Segmented Pill Indicator
+ * ===================================================================== */
+.mbg-sliding-track {
+    position: relative;
+}
+
+.mbg-sliding-pill {
+    position: absolute;
+    top: 0;
+    left: 0;
+    pointer-events: none;
+    z-index: 0;
+    box-shadow: 0 1px 2px rgba(20, 20, 19, 0.08), 0 0 0 0.5px rgba(20, 20, 19, 0.05);
+    transition:
+        transform 250ms var(--sl-sheet),
+        width 250ms var(--sl-sheet),
+        height 250ms var(--sl-sheet),
+        opacity 160ms ease;
+    will-change: transform, width;
+}
+
+.mbg-sliding-item {
+    position: relative;
+    z-index: 1;
+}
+
+/* =====================================================================
+ * 8. Progress Fill, Quiet Live Pulse & Row Highlight Flash
+ * ===================================================================== */
+.mbg-progress-fill {
+    transform-origin: left center;
+    transform: scaleX(0);
+    transition: transform 560ms var(--sl-spring);
+    will-change: transform;
+}
+
+.mbg-progress-fill.is-filled {
+    transform: scaleX(var(--progress-target, 1));
+}
+
+@keyframes mbgLivePulseRing {
+    0% {
+        transform: scale(1);
+        opacity: 0.55;
+    }
+    75%, 100% {
+        transform: scale(2.4);
+        opacity: 0;
+    }
+}
+
+.mbg-live-pulse {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.mbg-live-pulse::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 9999px;
+    background-color: currentColor;
+    animation: mbgLivePulseRing 2.4s var(--sl-spring) infinite;
+    pointer-events: none;
+    will-change: transform, opacity;
+}
+
+@keyframes mbgRowFlash {
+    0% {
+        background-color: #E2F2EA;
+    }
+    40% {
+        background-color: #EDF5F1;
+    }
+    100% {
+        background-color: transparent;
+    }
+}
+
+.mbg-row-flash {
+    animation: mbgRowFlash 850ms var(--sl-spring) 1;
+}
+
+/* =====================================================================
+ * 9. Login Validation Shake, Field Flash, Blur-Up Image & Shimmer
+ * ===================================================================== */
+@keyframes mbgShakeX {
+    0%, 100% { transform: translate3d(0, 0, 0); }
+    25% { transform: translate3d(-4px, 0, 0); }
+    55% { transform: translate3d(4px, 0, 0); }
+    80% { transform: translate3d(-2px, 0, 0); }
+}
+
+.animate-shake-x {
+    animation: mbgShakeX 220ms var(--sl-spring) 1;
+}
+
+@keyframes mbgFieldFlash {
+    0% {
+        box-shadow: 0 0 0 0 rgba(13, 92, 70, 0);
+        background-color: #EDF5F1;
+    }
+    35% {
+        box-shadow: 0 0 0 3px rgba(13, 92, 70, 0.2);
+        background-color: #EDF5F1;
+    }
+    100% {
+        box-shadow: 0 0 0 0 rgba(13, 92, 70, 0);
+        background-color: #FFFFFF;
+    }
+}
+
+.mbg-field-highlight {
+    animation: mbgFieldFlash 520ms var(--sl-spring);
+}
+
+@keyframes toastProgress {
+    from { transform: scaleX(1); }
+    to { transform: scaleX(0); }
+}
+
+.animate-toast-progress {
+    transform-origin: left center;
+    animation: toastProgress 4000ms linear forwards;
+    will-change: transform;
+}
+
+.mbg-blur-up {
+    opacity: 0;
+    filter: blur(8px);
+    transform: scale(1.015);
+    transition:
+        opacity 240ms var(--sl-spring),
+        filter 300ms var(--sl-spring),
+        transform 300ms var(--sl-spring);
+    will-change: opacity, filter, transform;
+}
+
+.mbg-blur-up.is-loaded {
+    opacity: 1;
+    filter: blur(0);
+    transform: scale(1);
+    will-change: auto;
+}
+
+@keyframes mbgShimmer {
+    0% { transform: translate3d(-100%, 0, 0); }
+    100% { transform: translate3d(100%, 0, 0); }
+}
+
+.mbg-skeleton,
+.skeleton-shimmer {
+    position: relative;
+    overflow: hidden;
+    background-color: #EFECE5;
+}
+
+.mbg-skeleton::after,
+.skeleton-shimmer::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform: translate3d(-100%, 0, 0);
+    background: linear-gradient(
+        112deg,
+        rgba(255, 255, 255, 0) 20%,
+        rgba(255, 255, 255, 0.65) 50%,
+        rgba(255, 255, 255, 0) 80%
+    );
+    animation: mbgShimmer 1.35s var(--sl-spring) infinite;
+    will-change: transform;
+}
+
+/* Light Frosted Glass for Map Controls (Preserved for untouched map UI) */
+.mbg-frosted-glass {
+    background-color: rgba(255, 255, 255, 0.92) !important;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(231, 229, 222, 0.9) !important;
+    box-shadow: 0 2px 10px rgba(20, 20, 19, 0.06);
+}
+
+/* Desktop Sidebar Collapsed State (Zero FOUC) */
+@media (min-width: 1024px) {
+    html[data-sidebar-collapsed="true"] .mbg-sidebar {
+        width: 4.5rem;
+    }
+    html[data-sidebar-collapsed="true"] .mbg-sidebar-label,
+    html[data-sidebar-collapsed="true"] .mbg-sidebar-section-title,
+    html[data-sidebar-collapsed="true"] .mbg-sidebar-unit-meta,
+    html[data-sidebar-collapsed="true"] .mbg-sidebar-brand-text {
+        display: none;
+    }
+    html[data-sidebar-collapsed="true"] .mbg-sidebar-header {
+        justify-content: center;
+        padding-left: 0.75rem;
+        padding-right: 0.75rem;
+    }
+    html[data-sidebar-collapsed="true"] .mbg-sidebar-link {
+        justify-content: center;
+        padding-left: 0;
+        padding-right: 0;
+    }
+    html[data-sidebar-collapsed="true"] .mbg-sidebar-footer-row {
+        justify-content: center;
+        flex-direction: column;
+        gap: 0.5rem;
+    }
+    html[data-sidebar-collapsed="true"] .mbg-sidebar-collapse-icon {
+        transform: rotate(180deg);
+    }
+}
+
+/* =====================================================================
+ * 10. Accessibility: Reduced Motion
+ * ===================================================================== */
+@media (prefers-reduced-motion: reduce) {
+    ::view-transition-old(root),
+    ::view-transition-new(root) {
+        animation: none !important;
+    }
+
+    *,
+    ::before,
+    ::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+
+    html.mbg-motion-ready [data-reveal],
+    html.mbg-motion-ready .sl-mask-reveal {
+        opacity: 1 !important;
+        transform: none !important;
+        clip-path: none !important;
+        transition: none !important;
+    }
+
+    .sl-spark-line {
+        stroke-dashoffset: 0 !important;
+        transition: none !important;
+    }
+
+    .mbg-skeleton::after,
+    .skeleton-shimmer::after,
+    .mbg-live-pulse::after,
+    .mbg-row-flash {
+        animation: none !important;
+    }
+
+    .mbg-blur-up {
+        opacity: 1 !important;
+        filter: none !important;
+        transform: none !important;
+    }
+
+    .mbg-progress-fill {
+        transform: scaleX(var(--progress-target, 1)) !important;
+        transition: none !important;
+    }
 }
