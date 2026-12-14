@@ -1,36 +1,19 @@
-import 'maplibre-gl/dist/maplibre-gl.css';
-import maplibregl from 'maplibre-gl';
-import { MapEngine, PHOTON_SURABAYA_BBOX } from './MapEngine.js';
-import { ThreeWorldEngine } from './ThreeWorldEngine.js';
-import { TrafficAndRoute3D } from './TrafficAndRoute3D.js';
-import { RouteRenderer } from './RouteRenderer.js';
+import {
+    GoogleMapEngine,
+    attachQuotaBanner,
+    escapeHtml,
+} from './GoogleMapEngine.js';
+import { GoogleThreeVanOverlay } from './GoogleThreeVanOverlay.js';
 import { SimulationController } from './SimulationController.js';
-
-function calculateDistanceKm(lat1, lon1, lat2, lon2) {
-    const R = 6371;
-    const dLat = ((lat2 - lat1) * Math.PI) / 180;
-    const dLon = ((lon2 - lon1) * Math.PI) / 180;
-    const a =
-        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-        Math.cos((lat1 * Math.PI) / 180) *
-            Math.cos((lat2 * Math.PI) / 180) *
-            Math.sin(dLon / 2) *
-            Math.sin(dLon / 2);
-    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
-function escapeHtml(str) {
-    return String(str ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-}
-
-function formatKmId(km) {
-    return Number(km || 0).toFixed(1).replace('.', ',');
-}
+import {
+    buildSyntheticDetourRoute,
+    calculateDistanceKm,
+    computeWibEta,
+    evaluateFoodSafetySla,
+    filterLocalUnits,
+    formatKmId,
+    getDeliveryStatusForSchool,
+} from './mbgMapLogic.js';
 
 function getStepIconSvg(iconType) {
     switch (iconType) {
@@ -44,6 +27,32 @@ function getStepIconSvg(iconType) {
             return '<path stroke-linecap="round" stroke-linejoin="round" d="M15 10.5a3 3 0 11-6 0 3 3 0 016 0z" /><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 10.5c0 7.142-7.5 11.25-7.5 11.25S4.5 17.642 4.5 10.5a7.5 7.5 0 1115 0z" />';
         default:
             return '<path stroke-linecap="round" stroke-linejoin="round" d="M12 19.5v-15m0 0l-6.75 6.75M12 4.5l6.75 6.75" />';
+    }
+}
+
+function getDeliveryBadgeStyle(status) {
+    if (status === 'Diterima') {
+        return { text: 'Diterima', cls: 'bg-emerald-50 text-[#047857] border-emerald-200' };
+    }
+    if (status === 'Dalam Perjalanan') {
+        return { text: 'Di Jalan', cls: 'bg-amber-50 text-amber-800 border-amber-200' };
+    }
+    if (status === 'Dikemas') {
+        return { text: 'Dikemas', cls: 'bg-slate-100 text-slate-600 border-slate-200' };
+    }
+    return null;
+}
+
+function formatRoutingSourceLabel(source) {
+    switch (source) {
+        case 'google_routes':
+            return { label: 'Google Routes Traffic', cls: 'bg-emerald-50 text-[#047857] border-emerald-200' };
+        case 'fallback_ors':
+            return { label: 'Fallback OpenRouteService', cls: 'bg-amber-50 text-amber-800 border-amber-200' };
+        case 'fallback_osrm':
+            return { label: 'Fallback OSRM', cls: 'bg-slate-100 text-slate-700 border-slate-200' };
+        default:
+            return { label: 'Estimasi Jarak', cls: 'bg-slate-100 text-slate-600 border-slate-200' };
     }
 }
 
@@ -61,59 +70,14 @@ function buildPolygonAroundSegment(coords) {
 }
 
 /**
- * Synthesizes a smooth bypass detour around a congested segment when the external routing API
- * did not supply an alternative route, so reroute confirmation always diverts cleanly around the 3D jam.
- */
-function buildSyntheticDetourRoute(primaryRoute, startFrac, endFrac) {
-    const coords = primaryRoute?.coordinates || [];
-    if (coords.length < 6) return null;
-
-    const sIdx = Math.max(1, Math.floor(coords.length * Math.max(0.05, startFrac - 0.06)));
-    const eIdx = Math.min(coords.length - 2, Math.ceil(coords.length * Math.min(0.95, endFrac + 0.06)));
-    if (eIdx <= sIdx) return null;
-
-    const pStart = coords[sIdx];
-    const pEnd = coords[eIdx];
-    const dx = pEnd[0] - pStart[0];
-    const dy = pEnd[1] - pStart[1];
-    const len = Math.hypot(dx, dy) || 0.004;
-    // Perpendicular offset (~280m lateral bypass)
-    const offsetMag = Math.max(0.0024, Math.min(0.0042, len * 0.35));
-    const nx = (-dy / len) * offsetMag;
-    const ny = (dx / len) * offsetMag;
-
-    const detourBridge = [];
-    const steps = 10;
-    for (let i = 1; i < steps; i++) {
-        const t = i / steps;
-        const arch = Math.sin(t * Math.PI);
-        const baseIdx = Math.min(coords.length - 1, Math.round(sIdx + (eIdx - sIdx) * t));
-        const basePt = coords[baseIdx];
-        detourBridge.push([basePt[0] + nx * arch, basePt[1] + ny * arch]);
-    }
-
-    const detourCoords = [
-        ...coords.slice(0, sIdx + 1),
-        ...detourBridge,
-        ...coords.slice(eIdx),
-    ];
-
-    return {
-        name: 'Rute Alternatif Bebas Macet',
-        coordinates: detourCoords,
-        distance_km: Number((Number(primaryRoute.distance_km || 2) * 1.08).toFixed(2)),
-        duration_minutes: Math.max(1, Number(primaryRoute.duration_minutes || 6) + 2),
-        steps: primaryRoute.steps || [],
-    };
-}
-
-/**
- * Dynamically imported Interactive 3D Map Controller.
+ * Dynamically imported Interactive Google Maps Platform + WebGLOverlayView Controller.
  * Loaded strictly when #mbg-map-container exists in DOM.
  */
-export function initOverviewMap(rootElement) {
+export async function initOverviewMap(rootElement) {
     if (!rootElement || rootElement.dataset.mbgInitialized === '1') return;
     rootElement.dataset.mbgInitialized = '1';
+
+    attachQuotaBanner(rootElement);
 
     const mapContainer = rootElement.querySelector('#mbg-map-container, [data-map-container]');
     const dataScript = rootElement.querySelector('[data-map-data]');
@@ -132,20 +96,30 @@ export function initOverviewMap(rootElement) {
     const deliveries = mapData.deliveries || [];
     const mapConfig = mapData.config || {};
 
-    const engine = new MapEngine(mapContainer, mapConfig);
-    engine.setSiteExclusions(sppgs, schools);
-    const map = engine.getMap();
-    const urbanEnv = engine.getUrbanEnvironment();
-    const trafficAndRoute = new TrafficAndRoute3D({
-        config: mapConfig,
-        tier: engine.tier,
+    // Top-level overlay zones (hidden gracefully if API key is missing)
+    const searchZone = rootElement.querySelector('[data-map-search-zone]');
+    const layerSwitcherEl = rootElement.querySelector('[data-layer-switcher]');
+
+    const engine = new GoogleMapEngine(mapContainer, mapConfig);
+    let ready = false;
+    try {
+        ready = await engine.init();
+    } catch (err) {
+        console.warn('Google Maps initialization error:', err);
+        ready = false;
+    }
+
+    if (!ready) {
+        searchZone?.classList.add('hidden');
+        layerSwitcherEl?.classList.add('hidden');
+        return () => {
+            delete rootElement.dataset.mbgInitialized;
+        };
+    }
+
+    const vanOverlay = new GoogleThreeVanOverlay(engine, {
+        availableModels: mapConfig.available_models || { van: false },
     });
-    const threeLayer = new ThreeWorldEngine({
-        id: 'mbg-three-world-layer',
-        config: mapConfig,
-        tier: engine.tier,
-    });
-    threeLayer.attachSubsystems({ urbanEnv, trafficAndRoute });
 
     let selectedSppg = null;
     let selectedSchool = null;
@@ -153,8 +127,6 @@ export function initOverviewMap(rootElement) {
     let isochroneActive = false;
     let trafficActive = false;
     let searchFilterMode = 'all'; // 'all' | 'sppg' | 'school'
-    let inspectPopup = null;
-    let droppedPinMarker = null;
 
     const sppgMarkers = [];
     const schoolMarkers = [];
@@ -167,7 +139,6 @@ export function initOverviewMap(rootElement) {
     const searchFilterBtns = rootElement.querySelectorAll('[data-search-filter]');
 
     // 2. Layer Switcher Popover Controls
-    const layerSwitcherEl = rootElement.querySelector('[data-layer-switcher]');
     const layerToggleBtn = rootElement.querySelector('[data-layer-expander-btn]');
     const layerPanel = rootElement.querySelector('[data-layer-expander-panel]');
     const layerActiveLabel = rootElement.querySelector('[data-layer-active-label]');
@@ -219,13 +190,19 @@ export function initOverviewMap(rootElement) {
     const drawerMetrics = rootElement.querySelector('[data-drawer-metrics]');
     const drawerDistance = rootElement.querySelector('[data-drawer-distance]');
     const drawerDuration = rootElement.querySelector('[data-drawer-duration]');
+    const drawerTrafficDelay = rootElement.querySelector('[data-drawer-traffic-delay]');
     const drawerEta = rootElement.querySelector('[data-drawer-eta]');
+    const drawerSlaBox = rootElement.querySelector('[data-drawer-sla-box]');
+    const drawerSlaBadge = rootElement.querySelector('[data-drawer-sla-badge]');
+    const drawerSlaMessage = rootElement.querySelector('[data-drawer-sla-message]');
+    const drawerSlaAltBtn = rootElement.querySelector('[data-drawer-sla-alt-btn]');
+    const drawerRoutingSource = rootElement.querySelector('[data-drawer-routing-source]');
     const drawerPortions = rootElement.querySelector('[data-drawer-portions]');
     const drawerStatus = rootElement.querySelector('[data-drawer-status]');
     const drawerStepsContainer = rootElement.querySelector('[data-drawer-steps-container]');
     const drawerStepsList = rootElement.querySelector('[data-drawer-steps-list]');
 
-    // Reroute Prompt
+    // Reroute Confirmation Card
     const rerouteCard = rootElement.querySelector('[data-reroute-card]');
     const rerouteSavingsText = rootElement.querySelector('[data-reroute-savings]');
     const rerouteAcceptBtn = rootElement.querySelector('[data-reroute-accept]');
@@ -250,11 +227,13 @@ export function initOverviewMap(rootElement) {
         const isMobileSheetExpanded = mobile && drawerOpen && drawer?.dataset.sheetExpanded === 'true';
         const sheetHeight = mobile && drawerOpen && drawer ? drawer.offsetHeight || 60 : 0;
         const dockVisible = floatingDock && !floatingDock.classList.contains('hidden');
-        const measuredDockH = dockVisible ? Math.ceil(floatingDock.getBoundingClientRect().height || floatingDock.offsetHeight || 0) : 0;
+        const measuredDockH = dockVisible
+            ? Math.ceil(floatingDock.getBoundingClientRect().height || floatingDock.offsetHeight || 0)
+            : 0;
         const dockHeight = dockVisible ? Math.max(58, measuredDockH) : 0;
 
-        // Dock bottom clearance
-        const dockBottomPx = mobile && sheetHeight > 0 ? sheetHeight + 10 : 12;
+        const baseBottomClearance = 34;
+        const dockBottomPx = mobile && sheetHeight > 0 ? sheetHeight + 10 : baseBottomClearance;
         rootElement.style.setProperty('--mbg-dock-bottom', `${dockBottomPx}px`);
         if (floatingDockSlot) {
             floatingDockSlot.style.bottom = `${dockBottomPx}px`;
@@ -264,12 +243,10 @@ export function initOverviewMap(rootElement) {
             floatingDockSlot.style.pointerEvents = isMobileSheetExpanded ? 'none' : '';
         }
 
-        // Bottom-left Layer Switcher & Bottom-Right Nav Controls: always stay strictly clear above Dock + Mobile Sheet
-        let controlsBottomPx = mobile && sheetHeight > 0 ? sheetHeight + 10 : 12;
+        let controlsBottomPx = mobile && sheetHeight > 0 ? sheetHeight + 10 : baseBottomClearance;
         if (dockVisible) {
             const canvasWidth = mapContainer.clientWidth || rootElement.clientWidth || 800;
             const effectiveWidth = !mobile && drawerOpen ? canvasWidth - 320 : canvasWidth;
-            // Whenever horizontal space is compact (< 760px) or on mobile, lift controls strictly above the dock
             if (mobile || effectiveWidth < 760) {
                 controlsBottomPx = dockBottomPx + dockHeight + 14;
             }
@@ -283,7 +260,8 @@ export function initOverviewMap(rootElement) {
             layerSwitcherEl.style.visibility = isMobileSheetExpanded ? 'hidden' : '';
             layerSwitcherEl.style.pointerEvents = isMobileSheetExpanded ? 'none' : '';
         }
-        const navCtrlWrap = mapContainer.querySelector('.maplibregl-ctrl-bottom-right');
+
+        const navCtrlWrap = rootElement.querySelector('[data-gmap-nav-controls]');
         if (navCtrlWrap) {
             navCtrlWrap.style.setProperty('bottom', `${controlsBottomPx}px`, 'important');
             navCtrlWrap.style.opacity = isMobileSheetExpanded ? '0' : '';
@@ -345,21 +323,22 @@ export function initOverviewMap(rootElement) {
         setMobileSheetExpanded(!expanded);
     });
 
-    const routeRenderer = new RouteRenderer(engine, {
-        onSelectAlternative: altIdx => switchToAlternativeRoute(altIdx),
-        getRightPadding: () => (!isMobileViewport() && isDrawerOpen() ? 360 : 68),
-        getBottomPadding: () => (isMobileViewport() ? 175 : 104),
-    });
-
-    const simController = new SimulationController(engine, threeLayer, routeRenderer, {
-        trafficAndRoute,
+    const simController = new SimulationController(engine, vanOverlay, {
         onApproachCongestion: () => {
             promptRerouteSuggestion(8);
         },
         onTelemetryUpdate: telemetry => {
             if (simProgressBar) simProgressBar.style.width = `${(telemetry.progress * 100).toFixed(1)}%`;
-            if (simDistRemaining) simDistRemaining.textContent = `${formatKmId(telemetry.remainingKm)} km`;
-            if (simEtaCountdown) simEtaCountdown.textContent = `${telemetry.remainingMin} mnt`;
+            if (simDistRemaining) {
+                simDistRemaining.textContent = telemetry.progress >= 1
+                    ? 'Tiba di Sekolah'
+                    : `${formatKmId(telemetry.remainingKm)} km`;
+            }
+            if (simEtaCountdown) {
+                simEtaCountdown.textContent = telemetry.progress >= 1
+                    ? 'Tunggu Konfirmasi'
+                    : `${telemetry.remainingMin} mnt`;
+            }
         },
         onStateChange: state => {
             if (simPlayIcon && simPauseIcon) {
@@ -410,16 +389,15 @@ export function initOverviewMap(rootElement) {
     function hideFloatingDock() {
         simController.pause();
         simController.toggleFollowCam(false);
+        simController.clearCongestionZone();
         dockMoreMenu?.classList.add('hidden');
         dockMoreBtn?.setAttribute('aria-expanded', 'false');
         if (floatingDock) {
             floatingDock.classList.add('hidden');
         }
-        routeRenderer.clearAll();
-        trafficAndRoute.clearAll();
-        urbanEnv.syncRouteCorridor([]);
+        engine.clearRoutes();
         rerouteCard?.classList.add('hidden');
-        threeLayer.updateVehiclePosition(112.748, -7.316, 0, false);
+        vanOverlay.updateVehiclePosition(112.7344, -7.2892, 0, false, true);
         syncOverlayClearances();
     }
 
@@ -427,14 +405,8 @@ export function initOverviewMap(rootElement) {
         const showSppg = searchFilterMode === 'all' || searchFilterMode === 'sppg';
         const showSchool = searchFilterMode === 'all' || searchFilterMode === 'school';
 
-        sppgMarkers.forEach(({ marker, el }) => {
-            el.style.display = showSppg ? '' : 'none';
-            if (marker.getElement()) marker.getElement().style.pointerEvents = showSppg ? 'auto' : 'none';
-        });
-        schoolMarkers.forEach(({ marker, el }) => {
-            el.style.display = showSchool ? '' : 'none';
-            if (marker.getElement()) marker.getElement().style.pointerEvents = showSchool ? 'auto' : 'none';
-        });
+        sppgMarkers.forEach(({ marker }) => marker.setVisible(showSppg));
+        schoolMarkers.forEach(({ marker }) => marker.setVisible(showSchool));
     }
 
     function renderInteractiveLandmarks() {
@@ -453,27 +425,34 @@ export function initOverviewMap(rootElement) {
 
             const el = document.createElement('button');
             el.type = 'button';
+            el.setAttribute('data-marker-type', 'sppg');
+            el.setAttribute('data-marker-id', String(sppg.id));
             el.className = 'group relative flex flex-col items-center cursor-pointer focus:outline-none select-none';
             el.setAttribute('aria-label', `Dapur ${sppg.name}`);
             el.innerHTML = `
-                <span class="px-2.5 py-1 rounded-full bg-white/95 backdrop-blur-[2px] border border-[#E2E8F0] shadow-sm flex items-center gap-1.5 whitespace-nowrap group-hover:border-[#047857] group-hover:shadow-md transition-all">
-                    <span class="w-2 h-2 rounded-full bg-[#047857] flex-shrink-0"></span>
+                <span class="px-2.5 py-1 rounded-xl bg-white/95 backdrop-blur-xs border border-[#047857]/35 shadow-sm flex items-center gap-1.5 whitespace-nowrap group-hover:border-[#047857] group-hover:shadow-md transition-all">
+                    <span class="w-5 h-5 rounded-md bg-[#047857] text-white flex items-center justify-center flex-shrink-0">
+                        <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 21h16.5M4.5 3h15M5.25 3v18m13.5-18v18M9 6.75h1.5m-1.5 3h1.5m-1.5 3h1.5m3-6H15m-1.5 3H15m-1.5 3H15M9 21v-3.375c0-.621.504-1.125 1.125-1.125h3.75c.621 0 1.125.504 1.125 1.125V21" />
+                        </svg>
+                    </span>
                     <span class="text-[11px] font-semibold text-[#0F172A] group-hover:text-[#047857] transition-colors">${cleanName}</span>
                     <span class="text-[10px] font-medium text-[#475569] border-l border-[#E2E8F0] pl-1.5 tabular-nums">${capText}</span>
+                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 flex-shrink-0" title="Operasional Aktif"></span>
                 </span>
-                <span class="w-[1.5px] h-4 bg-slate-400/75 group-hover:bg-[#047857]/80 pointer-events-none transition-colors"></span>
-                <span class="w-14 h-7 rounded-lg bg-transparent pointer-events-auto" aria-hidden="true"></span>
+                <span class="w-[1.5px] h-2.5 bg-[#047857]/80 pointer-events-none"></span>
+                <span class="w-2.5 h-2.5 rounded-full bg-[#047857] border-2 border-white shadow-xs pointer-events-none"></span>
             `;
 
-            el.addEventListener('click', e => {
-                e.stopPropagation();
-                openSppgDrawer(sppg);
+            const marker = engine.createCustomMarker({
+                lat: parseFloat(sppg.latitude),
+                lng: parseFloat(sppg.longitude),
+                element: el,
+                title: sppg.name,
+                zIndex: 28,
+                onClick: () => openSppgDrawer(sppg),
             });
-
-            const marker = new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, -14] })
-                .setLngLat([parseFloat(sppg.longitude), parseFloat(sppg.latitude)])
-                .addTo(map);
-            sppgMarkers.push({ marker, el });
+            if (marker) sppgMarkers.push({ marker, el });
         });
 
         schools.forEach(school => {
@@ -483,89 +462,45 @@ export function initOverviewMap(rootElement) {
             const quotaText = school.student_quota
                 ? `${Number(school.student_quota).toLocaleString('id-ID')} siswa`
                 : 'Sekolah';
+            const deliveryStatus = getDeliveryStatusForSchool(deliveries, school.id);
+            const badge = getDeliveryBadgeStyle(deliveryStatus);
 
             const el = document.createElement('button');
             el.type = 'button';
+            el.setAttribute('data-marker-type', 'school');
+            el.setAttribute('data-marker-id', String(school.id));
             el.className = 'group relative flex flex-col items-center cursor-pointer focus:outline-none select-none';
             el.setAttribute('aria-label', `Sekolah ${school.name}`);
             el.innerHTML = `
-                <span class="px-2 py-0.5 rounded-full bg-white/95 backdrop-blur-[2px] border border-[#E2E8F0] shadow-xs flex items-center gap-1.5 whitespace-nowrap group-hover:border-[#0284C7] group-hover:shadow-md transition-all">
-                    <span class="w-2 h-2 rounded-full bg-[#0284C7] flex-shrink-0"></span>
+                <span class="px-2 py-1 rounded-xl bg-white/95 backdrop-blur-xs border border-[#0284C7]/35 shadow-xs flex items-center gap-1.5 whitespace-nowrap group-hover:border-[#0284C7] group-hover:shadow-md transition-all">
+                    <span class="w-4 h-4 rounded bg-[#0284C7] text-white flex items-center justify-center flex-shrink-0">
+                        <svg class="w-2.5 h-2.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M4.26 10.147a60.436 60.436 0 00-.491 6.347A48.627 48.627 0 0112 20.904a48.627 48.627 0 018.232-4.41 60.46 60.46 0 00-.491-6.347m-15.482 0a50.57 50.57 0 00-2.658-.813A59.905 59.905 0 0112 3.493a59.902 59.902 0 0110.399 5.84c-.896.248-1.783.52-2.658.814m-15.482 0A50.697 50.697 0 0112 13.489a50.702 50.702 0 017.74-3.342" />
+                        </svg>
+                    </span>
                     <span class="text-[10.5px] font-medium text-[#0F172A] group-hover:text-[#0284C7] transition-colors">${cleanName}</span>
                     <span class="text-[10px] text-[#475569] border-l border-[#E2E8F0] pl-1.5 tabular-nums">${quotaText}</span>
+                    ${badge ? `<span class="text-[9.5px] font-semibold px-1.5 py-0.5 rounded border ${badge.cls}">${badge.text}</span>` : ''}
                 </span>
-                <span class="w-[1.5px] h-4 bg-slate-400/75 group-hover:bg-[#0284C7]/80 pointer-events-none transition-colors"></span>
-                <span class="w-12 h-6 rounded-lg bg-transparent pointer-events-auto" aria-hidden="true"></span>
+                <span class="w-[1.5px] h-2 bg-[#0284C7]/75 pointer-events-none"></span>
+                <span class="w-2 h-2 rounded-full bg-[#0284C7] border-2 border-white shadow-xs pointer-events-none"></span>
             `;
 
-            el.addEventListener('click', e => {
-                e.stopPropagation();
-                onSchoolHitboxClicked(school);
+            const marker = engine.createCustomMarker({
+                lat: parseFloat(school.latitude),
+                lng: parseFloat(school.longitude),
+                element: el,
+                title: school.name,
+                zIndex: 24,
+                onClick: () => onSchoolHitboxClicked(school),
             });
-
-            const marker = new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, -12] })
-                .setLngLat([parseFloat(school.longitude), parseFloat(school.latitude)])
-                .addTo(map);
-            schoolMarkers.push({ marker, el });
+            if (marker) schoolMarkers.push({ marker, el });
         });
 
         applyMarkerFilterVisibility();
     }
 
-    function attachAllMapLayers() {
-        routeRenderer.setupLayers();
-        if (!map.getLayer(threeLayer.id)) {
-            try {
-                map.addLayer(threeLayer);
-            } catch (err) {
-                console.warn('Could not attach ThreeWorldEngine:', err);
-            }
-        }
-        threeLayer.syncSppgs(sppgs);
-        threeLayer.syncSchools(schools);
-        renderInteractiveLandmarks();
-
-        if (activeRouteData?.primary) {
-            trafficAndRoute.setRoutes(activeRouteData, map.getZoom());
-            urbanEnv.syncRouteCorridor(activeRouteData.primary.coordinates || []);
-        }
-
-        if (simController.currentLngLat) {
-            threeLayer.updateVehiclePosition(
-                simController.currentLngLat[0],
-                simController.currentLngLat[1],
-                simController.smoothBearing,
-                true,
-                true
-            );
-            trafficAndRoute.updateVanProgress(simController.progress || 0);
-            if (simController.progress > 0 && simController.coords?.length >= 2) {
-                const splitIdx = Math.min(
-                    simController.coords.length - 2,
-                    Math.floor(simController.progress * (simController.coords.length - 1))
-                );
-                routeRenderer.lastProgressUpdateTs = 0;
-                routeRenderer.updateProgressSplit(simController.coords, splitIdx, simController.currentLngLat);
-            }
-        }
-
-        engine.ensureLayerOrder(threeLayer.id);
-    }
-
-    engine.onStyleReady(() => {
-        attachAllMapLayers();
-    });
-
-    function clearInspectPopup() {
-        inspectPopup?.remove();
-        inspectPopup = null;
-        droppedPinMarker?.remove();
-        droppedPinMarker = null;
-    }
-
-    function showBuildingOrLocationPopover(lng, lat, buildingInfo = null) {
-        clearInspectPopup();
-
+    function showLocationPopover(lng, lat, locationMeta = null) {
         let closestDist = Infinity;
         let closest = null;
 
@@ -579,20 +514,7 @@ export function initOverviewMap(rootElement) {
             }
         });
 
-        const pinEl = document.createElement('div');
-        pinEl.className = 'w-3.5 h-3.5 rounded-full bg-[#047857] border-2 border-white shadow-md';
-        droppedPinMarker = new maplibregl.Marker({ element: pinEl }).setLngLat([lng, lat]).addTo(map);
-
-        const titleText = buildingInfo?.name
-            ? escapeHtml(buildingInfo.name)
-            : buildingInfo
-                ? 'Bangunan Kawasan'
-                : 'Titik Lokasi';
-
-        const heightRow = buildingInfo?.heightMeters
-            ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-[#047857] font-semibold text-[10px] tabular-nums">~${buildingInfo.heightMeters} m</span>`
-            : '';
-
+        const titleText = locationMeta?.name ? escapeHtml(locationMeta.name) : 'Titik Lokasi';
         const sppgText = closest
             ? `${escapeHtml((closest.name || '').replace(' (Demo)', ''))} (${formatKmId(closestDist)} km)`
             : 'Tidak ada SPPG terdekat';
@@ -603,10 +525,7 @@ export function initOverviewMap(rootElement) {
         card.innerHTML = `
             <div class="flex items-start justify-between gap-2">
                 <div class="min-w-0">
-                    <div class="flex items-center gap-1.5 flex-wrap">
-                        <strong class="text-xs font-bold text-[#0F172A] font-heading truncate">${titleText}</strong>
-                        ${heightRow}
-                    </div>
+                    <strong class="text-xs font-bold text-[#0F172A] font-heading block truncate">${titleText}</strong>
                     <span class="text-[10px] font-mono text-[#64748B] tabular-nums block mt-0.5">${lat.toFixed(5)}, ${lng.toFixed(5)}</span>
                 </div>
                 <button type="button" data-pop-close aria-label="Tutup" class="w-8 h-8 -mt-1 -mr-1 flex items-center justify-center text-slate-400 hover:text-slate-700 rounded-lg">
@@ -625,7 +544,7 @@ export function initOverviewMap(rootElement) {
 
         card.querySelector('[data-pop-close]')?.addEventListener('click', e => {
             e.stopPropagation();
-            clearInspectPopup();
+            engine.clearDroppedPin();
         });
 
         card.querySelector('[data-pop-sim-route]')?.addEventListener('click', e => {
@@ -634,61 +553,25 @@ export function initOverviewMap(rootElement) {
             openSppgDrawer(closest, false);
             const tempSchool = {
                 id: 'custom_pin',
-                name: buildingInfo?.name || `Titik Lokasi (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
+                name: locationMeta?.name || `Titik Lokasi (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
                 latitude: lat,
                 longitude: lng,
                 student_quota: 250,
             };
             selectedSchool = tempSchool;
             fetchRouteAndDisplay(closest, tempSchool);
-            clearInspectPopup();
+            engine.clearDroppedPin();
         });
 
-        inspectPopup = new maplibregl.Popup({
-            closeButton: false,
-            closeOnClick: false,
-            offset: 12,
-            maxWidth: '260px',
-        })
-            .setLngLat([lng, lat])
-            .setDOMContent(card)
-            .addTo(map);
+        engine.showInfoCard(lat, lng, card);
     }
 
-    map.on('click', e => {
-        // 1. Exact 3D Raycasting on Hero Models (Van, SPPG, School)
-        const hit3d = threeLayer.raycastPoint(e.point);
-        if (hit3d) {
-            clearInspectPopup();
-            if (hit3d.type === 'sppg' && hit3d.data) {
-                engine.flyTo([parseFloat(hit3d.data.longitude), parseFloat(hit3d.data.latitude)], 16.8, 58);
-                openSppgDrawer(hit3d.data);
-                return;
-            }
-            if (hit3d.type === 'school' && hit3d.data) {
-                engine.flyTo([parseFloat(hit3d.data.longitude), parseFloat(hit3d.data.latitude)], 16.8, 58);
-                onSchoolHitboxClicked(hit3d.data);
-                return;
-            }
-            if (hit3d.type === 'van') {
-                if (simController.currentLngLat) {
-                    engine.flyTo(simController.currentLngLat, 16.8, 58);
-                }
-                if (selectedSppg) {
-                    setDrawerOpenState(true);
-                    if (isMobileViewport()) setMobileSheetExpanded(true);
-                }
-                return;
-            }
-        }
-
-        // 2. Surrounding 3D City Building Info / Location Popover
-        const lng = e.lngLat.lng;
-        const lat = e.lngLat.lat;
-        if (lng < 112.40 || lng > 113.00 || lat < -7.65 || lat > -7.05) return;
-
-        const buildingInfo = engine.queryBuildingAtPoint(e.point);
-        showBuildingOrLocationPopover(lng, lat, buildingInfo);
+    engine.addMapListener('click', e => {
+        const lat = e.latLng?.lat?.();
+        const lng = e.latLng?.lng?.();
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+        if (lng < 112.35 || lng > 113.05 || lat < -7.70 || lat > -7.00) return;
+        showLocationPopover(lng, lat, null);
     });
 
     // Layer Switcher Popover Controls
@@ -721,10 +604,10 @@ export function initOverviewMap(rootElement) {
     };
     document.addEventListener('click', boundDocClick);
 
-    function setLayerModeUI(mode) {
+    function syncLayerModeUI(mode, applyToEngine = true) {
         const modeLabels = {
             streets: 'Peta Jalan',
-            satellite: 'Satelit',
+            satellite: 'Satelit Hybrid',
             buildings3d: 'Mode 3D',
         };
         btnStreets?.classList.toggle('active', mode === 'streets');
@@ -739,35 +622,18 @@ export function initOverviewMap(rootElement) {
             layerActiveLabel.textContent = modeLabels[mode];
         }
 
-        engine.setMode(mode);
+        if (applyToEngine) {
+            engine.setMode(mode);
+        }
         layerPanel?.classList.add('hidden');
         layerToggleBtn?.setAttribute('aria-expanded', 'false');
     }
 
-    btnStreets?.addEventListener('click', () => setLayerModeUI('streets'));
-    btnSatellite?.addEventListener('click', () => setLayerModeUI('satellite'));
-    btn3D?.addEventListener('click', () => setLayerModeUI('buildings3d'));
+    syncLayerModeUI(engine.currentMode, false);
 
-    function getAheadCongestionSegment() {
-        const coords = simController.coords?.length >= 6
-            ? simController.coords
-            : activeRouteData?.primary?.coordinates;
-        if (!coords || coords.length < 6) return null;
-
-        const curProg = Number(simController.progress || 0);
-        const startRatio = curProg >= 0.78
-            ? Math.max(0.55, curProg - 0.15)
-            : Math.min(0.72, Math.max(0.14, curProg + 0.08));
-        const endRatio = Math.min(0.95, startRatio + 0.24);
-
-        const s1 = Math.min(coords.length - 3, Math.max(1, Math.floor(coords.length * startRatio)));
-        const s2 = Math.min(coords.length, Math.max(s1 + 2, Math.ceil(coords.length * endRatio)));
-        return {
-            startFrac: startRatio,
-            endFrac: endRatio,
-            coords: coords.slice(s1, s2),
-        };
-    }
+    btnStreets?.addEventListener('click', () => syncLayerModeUI('streets'));
+    btnSatellite?.addEventListener('click', () => syncLayerModeUI('satellite'));
+    btn3D?.addEventListener('click', () => syncLayerModeUI('buildings3d'));
 
     btnTrafficToggle?.addEventListener('click', () => {
         trafficActive = !trafficActive;
@@ -781,19 +647,6 @@ export function initOverviewMap(rootElement) {
             trafficKnob.classList.toggle('translate-x-1', !trafficActive);
         }
         engine.setTrafficVisible(trafficActive);
-        threeLayer.setAmbientMotionEnabled(trafficActive || !simController.paused);
-
-        if (trafficActive) {
-            const ahead = getAheadCongestionSegment();
-            if (ahead) {
-                routeRenderer.setCongestionSegment(ahead.coords);
-                trafficAndRoute.setCongestionZone(ahead.startFrac, ahead.endFrac, 'moderate');
-            }
-        } else {
-            routeRenderer.clearCongestion();
-            trafficAndRoute.clearCongestion();
-        }
-        engine.ensureLayerOrder(threeLayer.id);
     });
 
     btnIsochrone?.addEventListener('click', () => {
@@ -803,7 +656,7 @@ export function initOverviewMap(rootElement) {
         dockMoreMenu?.classList.add('hidden');
 
         if (!isochroneActive) {
-            routeRenderer.clearIsochrone();
+            engine.clearIsochrone();
             return;
         }
 
@@ -816,8 +669,8 @@ export function initOverviewMap(rootElement) {
             .then(r => (r.ok ? r.json() : null))
             .then(data => {
                 if (data?.geojson) {
-                    routeRenderer.setIsochroneGeoJson(data.geojson);
-                    engine.flyTo([parseFloat(origin.longitude), parseFloat(origin.latitude)], 12.8, 25);
+                    engine.setIsochroneGeoJson(data.geojson);
+                    engine.flyTo([parseFloat(origin.longitude), parseFloat(origin.latitude)], 12.8);
                 }
             })
             .catch(() => {});
@@ -830,10 +683,10 @@ export function initOverviewMap(rootElement) {
         },
         onFullscreen: () => engine.toggleFullscreen(rootElement),
         getCameraPadding: () => ({
-            top: 44,
-            bottom: isMobileViewport() ? 130 : 68,
-            left: 24,
-            right: !isMobileViewport() && isDrawerOpen() ? 336 : 24,
+            top: 48,
+            bottom: isMobileViewport() ? 140 : 84,
+            left: 28,
+            right: !isMobileViewport() && isDrawerOpen() ? 344 : 28,
         }),
     });
 
@@ -873,30 +726,43 @@ export function initOverviewMap(rootElement) {
         });
     });
 
+    function getAheadCongestionSegment() {
+        const coords = simController.coords?.length >= 6
+            ? simController.coords
+            : activeRouteData?.primary?.coordinates;
+        if (!coords || coords.length < 6) return null;
+
+        const curProg = Number(simController.progress || 0);
+        const startRatio = curProg >= 0.78
+            ? Math.max(0.55, curProg - 0.15)
+            : Math.min(0.72, Math.max(0.14, curProg + 0.08));
+        const endRatio = Math.min(0.95, startRatio + 0.24);
+
+        const s1 = Math.min(coords.length - 3, Math.max(1, Math.floor(coords.length * startRatio)));
+        const s2 = Math.min(coords.length, Math.max(s1 + 2, Math.ceil(coords.length * endRatio)));
+        return {
+            startFrac: startRatio,
+            endFrac: endRatio,
+            coords: coords.slice(s1, s2),
+        };
+    }
+
     btnCongestionTest?.addEventListener('click', () => {
         dockMoreMenu?.classList.add('hidden');
         const ahead = getAheadCongestionSegment();
-        if (!ahead) return;
+        if (!ahead || !activeRouteData?.primary) return;
 
-        // 1. Spawn 3D Congestion Zone, Traffic Cones & Road Barrier + jam 3D ambient traffic
-        trafficAndRoute.setCongestionZone(ahead.startFrac, ahead.endFrac, 'jammed');
-        routeRenderer.setCongestionSegment(ahead.coords);
-        threeLayer.setAmbientMotionEnabled(true);
-        threeLayer.setVehicleBraking(true);
-        simController.congestionAlertNotified = false;
-        engine.ensureLayerOrder(threeLayer.id);
-        trafficActive = true;
+        engine.setCongestionSegment(ahead.coords);
+        simController.setCongestionZone(ahead.startFrac, ahead.endFrac, 'jammed');
+        vanOverlay.setVehicleBraking(true);
 
         const ensureAlternativeAndPrompt = () => {
             if (!activeRouteData.alternatives || activeRouteData.alternatives.length === 0) {
                 const synth = buildSyntheticDetourRoute(activeRouteData.primary, ahead.startFrac, ahead.endFrac);
                 if (synth) {
                     activeRouteData.alternatives = [synth];
-                    trafficAndRoute.setRoutes(activeRouteData, map.getZoom());
-                    trafficAndRoute.setCongestionZone(ahead.startFrac, ahead.endFrac, 'jammed');
-                    trafficAndRoute.updateVanProgress(simController.progress || 0);
-                    routeRenderer.renderRoutes(activeRouteData, false);
-                    routeRenderer.setCongestionSegment(ahead.coords);
+                    engine.renderRoutes(activeRouteData, false, altIdx => switchToAlternativeRoute(altIdx));
+                    engine.setCongestionSegment(ahead.coords);
                 }
             }
             promptRerouteSuggestion(8);
@@ -910,10 +776,8 @@ export function initOverviewMap(rootElement) {
                 .then(detourData => {
                     if (detourData?.primary) {
                         activeRouteData.alternatives = [detourData.primary];
-                        trafficAndRoute.setRoutes(activeRouteData, map.getZoom());
-                        trafficAndRoute.setCongestionZone(ahead.startFrac, ahead.endFrac, 'jammed');
-                        trafficAndRoute.updateVanProgress(simController.progress || 0);
-                        routeRenderer.renderAlternativeEtaPills(activeRouteData.primary, activeRouteData.alternatives);
+                        engine.renderRoutes(activeRouteData, false, altIdx => switchToAlternativeRoute(altIdx));
+                        engine.setCongestionSegment(ahead.coords);
                     }
                     ensureAlternativeAndPrompt();
                 })
@@ -944,12 +808,8 @@ export function initOverviewMap(rootElement) {
         activeRouteData.primary = adaptedRoute;
         activeRouteData.alternatives[altIndex] = previousPrimary;
 
-        routeRenderer.clearCongestion();
-        trafficAndRoute.clearCongestion();
-        routeRenderer.renderRoutes(activeRouteData, true);
-        trafficAndRoute.setRoutes(activeRouteData, map.getZoom());
-        urbanEnv.syncRouteCorridor(adaptedRoute.coordinates || []);
-        engine.ensureLayerOrder(threeLayer.id);
+        engine.clearCongestion();
+        engine.renderRoutes(activeRouteData, true, idx => switchToAlternativeRoute(idx));
         updateDrawerMetrics();
         renderTurnByTurnDirections(adaptedRoute);
         simController.play();
@@ -968,16 +828,15 @@ export function initOverviewMap(rootElement) {
                 const isActive = b.getAttribute('data-search-filter') === searchFilterMode;
                 b.className = isActive
                     ? 'btn-press min-h-[40px] min-w-[40px] px-3 rounded-lg text-[11px] font-semibold border transition-colors bg-[#047857] text-white border-[#047857] shadow-xs'
-                    : 'btn-press min-h-[40px] min-w-[40px] px-3 rounded-lg text-[11px] font-semibold border transition-colors bg-white/95 text-[#475569] border-[#E2E8F0] hover:bg-slate-50 shadow-xs';
+                    : 'mbg-frosted-glass btn-press min-h-[40px] min-w-[40px] px-3 rounded-lg text-[11px] font-semibold transition-colors text-[#475569] hover:bg-white';
             });
             applyMarkerFilterVisibility();
 
             const raw = searchInput?.value.trim() || '';
             if (raw) {
-                executeMapSearch(raw);
+                executeDatabaseFirstSearch(raw);
             } else if (searchFilterMode !== 'all') {
-                // Immediately populate quick list for chosen category so user understands in 1 click
-                executeMapSearch('');
+                executeDatabaseFirstSearch('');
             } else {
                 searchDropdown?.classList.add('hidden');
             }
@@ -997,7 +856,8 @@ export function initOverviewMap(rootElement) {
             }
 
             clearTimeout(debounceTimer);
-            debounceTimer = setTimeout(() => executeMapSearch(raw), 220);
+            // Local database filtering is instantaneous; external Places API is strictly opt-in via button
+            debounceTimer = setTimeout(() => executeDatabaseFirstSearch(raw), 180);
         });
 
         searchClearBtn?.addEventListener('click', () => {
@@ -1007,59 +867,41 @@ export function initOverviewMap(rootElement) {
         });
     }
 
-    function executeMapSearch(rawQuery) {
+    function appendSearchRow(title, subtitle, badge, badgeClass, onClick) {
+        if (!searchResults) return;
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'w-full min-h-[40px] text-left p-2.5 hover:bg-slate-50 flex items-center justify-between gap-2 text-xs transition-colors';
+        row.innerHTML = `
+            <div class="min-w-0">
+                <span class="font-semibold text-[#0F172A] block truncate">${escapeHtml(title)}</span>
+                <span class="text-[11px] text-[#64748B] block truncate">${escapeHtml(subtitle)}</span>
+            </div>
+            <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded flex-shrink-0 ${badgeClass}">${escapeHtml(badge)}</span>
+        `;
+        row.addEventListener('click', () => {
+            searchDropdown?.classList.add('hidden');
+            onClick();
+        });
+        searchResults.appendChild(row);
+    }
+
+    function executeDatabaseFirstSearch(rawQuery) {
         if (!searchResults || !searchDropdown) return;
-        const q = rawQuery.toLowerCase();
         searchResults.innerHTML = '';
 
-        const localMatches = [];
-        if (searchFilterMode === 'all' || searchFilterMode === 'sppg') {
-            sppgs.forEach(s => {
-                if (!q || s.name?.toLowerCase().includes(q) || s.address?.toLowerCase().includes(q)) {
-                    localMatches.push({ type: 'sppg', item: s, title: s.name, subtitle: s.address || 'Fasilitas Dapur SPPG' });
-                }
-            });
-        }
-        if (searchFilterMode === 'all' || searchFilterMode === 'school') {
-            schools.forEach(sch => {
-                if (!q || sch.name?.toLowerCase().includes(q) || sch.address?.toLowerCase().includes(q)) {
-                    localMatches.push({
-                        type: 'school',
-                        item: sch,
-                        title: sch.name,
-                        subtitle: `Kuota: ${sch.student_quota || '-'} siswa`,
-                    });
-                }
-            });
-        }
-
-        const appendSearchItem = (title, subtitle, badge, badgeClass, onClick) => {
-            const row = document.createElement('button');
-            row.type = 'button';
-            row.className = 'w-full min-h-[40px] text-left p-2.5 hover:bg-slate-50 flex items-center justify-between gap-2 text-xs transition-colors';
-            row.innerHTML = `
-                <div class="min-w-0">
-                    <span class="font-semibold text-[#0F172A] block truncate">${escapeHtml(title)}</span>
-                    <span class="text-[11px] text-[#64748B] block truncate">${escapeHtml(subtitle)}</span>
-                </div>
-                <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded flex-shrink-0 ${badgeClass}">${escapeHtml(badge)}</span>
-            `;
-            row.addEventListener('click', () => {
-                searchDropdown.classList.add('hidden');
-                onClick();
-            });
-            searchResults.appendChild(row);
-        };
+        // 1. Database-First Search (0 Google Places API billing cost)
+        const localMatches = filterLocalUnits(sppgs, schools, rawQuery, searchFilterMode);
 
         localMatches.slice(0, 6).forEach(m => {
-            appendSearchItem(
+            appendSearchRow(
                 m.title,
                 m.subtitle,
                 m.type === 'sppg' ? 'SPPG' : 'Sekolah',
                 m.type === 'sppg' ? 'bg-emerald-50 text-[#047857]' : 'bg-sky-50 text-sky-700',
                 () => {
                     if (m.item.latitude && m.item.longitude) {
-                        engine.flyTo([parseFloat(m.item.longitude), parseFloat(m.item.latitude)], 16.0, 50);
+                        engine.flyTo([parseFloat(m.item.longitude), parseFloat(m.item.latitude)], 16.0);
                         if (m.type === 'sppg') openSppgDrawer(m.item);
                         else onSchoolHitboxClicked(m.item);
                     }
@@ -1067,35 +909,59 @@ export function initOverviewMap(rootElement) {
             );
         });
 
-        if (localMatches.length > 0) {
-            searchDropdown.classList.remove('hidden');
+        // 2. Explicit External Places API (New) trigger button — called ONLY on click to protect quota
+        if (rawQuery.length >= 3 && searchFilterMode === 'all') {
+            const extBtn = document.createElement('button');
+            extBtn.type = 'button';
+            extBtn.setAttribute('data-google-places-trigger', 'true');
+            extBtn.className = 'w-full min-h-[42px] px-2.5 py-2 text-left bg-[#F8FAFC] hover:bg-emerald-50/70 text-[#047857] text-xs font-semibold flex items-center justify-between gap-2 transition-colors';
+            extBtn.innerHTML = `
+                <span class="flex items-center gap-1.5 min-w-0 truncate">
+                    <svg class="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z"/></svg>
+                    <span class="truncate">Cari "${escapeHtml(rawQuery)}" di Google Maps</span>
+                </span>
+                <span class="text-[10px] font-medium text-[#64748B] flex-shrink-0">Alamat</span>
+            `;
+
+            extBtn.addEventListener('click', async e => {
+                e.stopPropagation();
+                extBtn.disabled = true;
+                extBtn.innerHTML = '<span class="text-[11px] text-[#475569]">Mencari alamat Surabaya–Sidoarjo...</span>';
+                const preds = await engine.searchGooglePlaces(rawQuery);
+                extBtn.remove();
+
+                if (!preds.length) {
+                    const emptyNote = document.createElement('div');
+                    emptyNote.className = 'p-2.5 text-[11px] text-[#64748B]';
+                    emptyNote.textContent = 'Alamat tidak ditemukan pada area Surabaya–Sidoarjo.';
+                    searchResults.appendChild(emptyNote);
+                    return;
+                }
+
+                preds.forEach(pred => {
+                    appendSearchRow(
+                        pred.mainText,
+                        pred.secondaryText,
+                        'Google Maps',
+                        'bg-slate-100 text-[#475569]',
+                        async () => {
+                            const place = await engine.resolvePlacePrediction(pred.placePrediction);
+                            if (place) {
+                                engine.flyTo([place.lng, place.lat], 16.0);
+                                showLocationPopover(place.lng, place.lat, place);
+                            }
+                        }
+                    );
+                });
+            });
+
+            searchResults.appendChild(extBtn);
         }
 
-        if (q.length >= 2 && searchFilterMode === 'all') {
-            const photonBase = (mapConfig.photon_base_url || 'https://photon.komoot.io/api').replace(/\/$/, '');
-            fetch(`${photonBase}/?q=${encodeURIComponent(rawQuery)}&bbox=${PHOTON_SURABAYA_BBOX}&limit=4&lat=-7.316&lon=112.748`)
-                .then(r => (r.ok ? r.json() : null))
-                .then(geojson => {
-                    const features = geojson?.features || [];
-                    if (!features.length) return;
-
-                    features.forEach(feat => {
-                        const coords = feat.geometry?.coordinates;
-                        const props = feat.properties || {};
-                        if (!coords || coords.length < 2) return;
-
-                        const name = props.name || props.street || props.district || rawQuery;
-                        const parts = [props.street, props.district, props.city || props.county, props.state].filter(Boolean);
-                        const sub = parts.join(', ') || 'Surabaya–Sidoarjo';
-
-                        appendSearchItem(name, sub, 'Jalan/Area', 'bg-slate-100 text-[#475569]', () => {
-                            engine.flyTo([coords[0], coords[1]], 16.0, 48);
-                            showBuildingOrLocationPopover(coords[0], coords[1], null);
-                        });
-                    });
-                    searchDropdown.classList.remove('hidden');
-                })
-                .catch(() => {});
+        if (searchResults.children.length > 0) {
+            searchDropdown.classList.remove('hidden');
+        } else {
+            searchDropdown.classList.add('hidden');
         }
     }
 
@@ -1105,7 +971,6 @@ export function initOverviewMap(rootElement) {
         if (!drawer) return;
 
         setDrawerOpenState(true);
-        // On mobile keep bottom sheet compact initially so the map stays airy
         if (isMobileViewport()) {
             setMobileSheetExpanded(false);
         }
@@ -1168,21 +1033,43 @@ export function initOverviewMap(rootElement) {
     drawerDepartureInput?.addEventListener('change', () => updateDrawerMetrics());
 
     function fetchRouteAndDisplay(sppg, school) {
-        const url = `/api/route?from_lat=${sppg.latitude}&from_lng=${sppg.longitude}&to_lat=${school.latitude}&to_lng=${school.longitude}`;
-        fetch(url, { headers: { Accept: 'application/json' } })
-            .then(r => r.json())
+        const params = new URLSearchParams({
+            from_lat: String(sppg.latitude),
+            from_lng: String(sppg.longitude),
+            to_lat: String(school.latitude),
+            to_lng: String(school.longitude),
+        });
+        if (drawerDepartureInput?.value) {
+            params.set('departure_time', drawerDepartureInput.value);
+        }
+
+        fetch(`/api/route?${params.toString()}`, { headers: { Accept: 'application/json' } })
+            .then(r => (r.ok ? r.json() : null))
             .then(data => {
+                if (!data?.primary) return;
                 activeRouteData = data;
-                routeRenderer.clearCongestion();
-                trafficAndRoute.clearCongestion();
+                engine.clearCongestion();
+                simController.clearCongestionZone();
                 rerouteCard?.classList.add('hidden');
-                routeRenderer.renderRoutes(data, true);
-                trafficAndRoute.setRoutes(data, map.getZoom());
-                urbanEnv.syncRouteCorridor(data?.primary?.coordinates || []);
-                engine.ensureLayerOrder(threeLayer.id);
+
+                engine.renderRoutes(data, true, altIdx => switchToAlternativeRoute(altIdx));
                 updateDrawerMetrics();
                 renderTurnByTurnDirections(data.primary);
                 simController.loadRoute(data.primary);
+
+                // Register real TRAFFIC_JAM segment in simulation controller if returned by Google Routes v2
+                const segments = data.primary.traffic_segments || [];
+                const totalPts = Math.max(1, (data.primary.coordinates || []).length);
+                let cursor = 0;
+                for (const seg of segments) {
+                    const segLen = Math.max(1, (seg.coordinates || []).length - 1);
+                    if (seg.speed === 'TRAFFIC_JAM') {
+                        simController.setCongestionZone(cursor / totalPts, (cursor + segLen) / totalPts, 'jammed');
+                        break;
+                    }
+                    cursor += segLen;
+                }
+
                 showFloatingDock();
             })
             .catch(err => console.error('Failed to compute route:', err));
@@ -1196,19 +1083,76 @@ export function initOverviewMap(rootElement) {
         if (drawerDistance) drawerDistance.textContent = `${formatKmId(route.distance_km)} km`;
         if (drawerDuration) drawerDuration.textContent = `${route.duration_minutes} menit`;
 
-        const depTime = new Date();
-        if (drawerDepartureInput?.value) {
-            const [h, m] = drawerDepartureInput.value.split(':');
-            depTime.setHours(parseInt(h, 10), parseInt(m, 10), 0);
+        const delayMin = Number(route.traffic_delay_minutes || 0);
+        if (drawerTrafficDelay) {
+            if (delayMin > 0) {
+                drawerTrafficDelay.textContent = `+${delayMin} mnt macet`;
+                drawerTrafficDelay.classList.remove('hidden');
+            } else {
+                drawerTrafficDelay.classList.add('hidden');
+            }
         }
 
-        const arrivalTime = new Date(depTime.getTime() + Number(route.duration_minutes || 0) * 60000);
-        const etaStr = `${String(arrivalTime.getHours()).padStart(2, '0')}:${String(arrivalTime.getMinutes()).padStart(2, '0')} WIB`;
+        const eta = computeWibEta(drawerDepartureInput?.value, route.duration_minutes);
         if (drawerEta) {
-            drawerEta.textContent = etaStr;
+            drawerEta.textContent = eta.label;
         }
         if (drawerMiniSummary && selectedSppg) {
-            drawerMiniSummary.textContent = `${(selectedSppg.name || '').replace(' (Demo)', '')} • ETA ${etaStr}`;
+            drawerMiniSummary.textContent = `${(selectedSppg.name || '').replace(' (Demo)', '')} • ETA ${eta.label}`;
+        }
+
+        // Food-Safety SLA evaluation & alternative route recommendation
+        const sla = route.food_safety_sla ||
+            evaluateFoodSafetySla(route.duration_minutes, Boolean(route.has_long_traffic_jam), activeRouteData.alternatives || []);
+
+        if (drawerSlaBox && drawerSlaBadge && drawerSlaMessage) {
+            drawerSlaBox.classList.remove('hidden');
+            const toneStyles = {
+                emerald: {
+                    box: 'border-emerald-200 bg-emerald-50/70',
+                    badge: 'bg-[#047857] text-white',
+                    msg: 'text-emerald-900',
+                },
+                amber: {
+                    box: 'border-amber-200 bg-amber-50/80',
+                    badge: 'bg-amber-600 text-white',
+                    msg: 'text-amber-900',
+                },
+                rose: {
+                    box: 'border-rose-200 bg-rose-50/80',
+                    badge: 'bg-rose-600 text-white',
+                    msg: 'text-rose-900',
+                },
+            };
+            const st = toneStyles[sla.tone] || toneStyles.emerald;
+            drawerSlaBox.className = `p-2.5 rounded-lg border space-y-1.5 ${st.box}`;
+            drawerSlaBadge.className = `inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold tracking-wide ${st.badge}`;
+            drawerSlaBadge.textContent = sla.label;
+            drawerSlaMessage.className = `text-[11px] leading-snug ${st.msg}`;
+            drawerSlaMessage.textContent = sla.message;
+
+            if (drawerSlaAltBtn) {
+                const canRecommend = Boolean(
+                    sla.recommend_alternative &&
+                    sla.recommended_alternative_index !== null &&
+                    activeRouteData.alternatives?.[sla.recommended_alternative_index]
+                );
+                drawerSlaAltBtn.classList.toggle('hidden', !canRecommend);
+                drawerSlaAltBtn.dataset.altIndex = canRecommend ? String(sla.recommended_alternative_index) : '';
+                if (canRecommend) {
+                    const savingsText = sla.potential_savings_minutes > 0
+                        ? ` (Hemat ${sla.potential_savings_minutes} mnt)`
+                        : '';
+                    drawerSlaAltBtn.textContent = `Beralih ke Rute Alternatif${savingsText}`;
+                }
+            }
+        }
+
+        // Honest Routing Source indicator
+        if (drawerRoutingSource) {
+            const srcInfo = formatRoutingSourceLabel(activeRouteData.routing_source || activeRouteData.provider);
+            drawerRoutingSource.textContent = srcInfo.label;
+            drawerRoutingSource.className = `inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-semibold ${srcInfo.cls}`;
         }
 
         const del = deliveries.find(d => selectedSchool && d.school && String(d.school.id) === String(selectedSchool.id));
@@ -1219,6 +1163,13 @@ export function initOverviewMap(rootElement) {
         }
         if (drawerStatus) drawerStatus.textContent = del ? del.status : 'Siap Kirim';
     }
+
+    drawerSlaAltBtn?.addEventListener('click', () => {
+        const idx = parseInt(drawerSlaAltBtn.dataset.altIndex || '0', 10);
+        if (Number.isFinite(idx)) {
+            switchToAlternativeRoute(idx);
+        }
+    });
 
     function renderTurnByTurnDirections(route) {
         if (!drawerStepsList) return;
@@ -1246,7 +1197,7 @@ export function initOverviewMap(rootElement) {
             item.className = 'w-full min-h-[40px] text-left flex items-start gap-2.5 p-2.5 rounded hover:bg-slate-50 border-b border-slate-100 last:border-b-0 text-xs transition-colors';
             item.innerHTML = `
                 <div class="w-6 h-6 rounded-full bg-slate-100 text-[#0F172A] flex items-center justify-center flex-shrink-0 mt-0.5">
-                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
                         ${getStepIconSvg(step.icon)}
                     </svg>
                 </div>
@@ -1259,7 +1210,7 @@ export function initOverviewMap(rootElement) {
             item.addEventListener('click', () => {
                 const targetCoord = step.location || step.coordinate;
                 if (targetCoord) {
-                    engine.flyTo(targetCoord, 16.5, 50);
+                    engine.flyTo(targetCoord, 16.5);
                 }
             });
 
@@ -1279,6 +1230,10 @@ export function initOverviewMap(rootElement) {
         return true;
     }
 
+    // Mount all SPPG & School markers immediately
+    renderInteractiveLandmarks();
+    syncOverlayClearances();
+
     const boundFocusHandler = e => {
         const distId = e.detail?.distributionId;
         if (distId) focusDistributionById(distId);
@@ -1288,11 +1243,7 @@ export function initOverviewMap(rootElement) {
     const params = new URLSearchParams(window.location.search);
     const focusParam = params.get('focus_distribution');
     if (focusParam) {
-        if (map.isStyleLoaded()) {
-            focusDistributionById(focusParam);
-        } else {
-            map.once('style.load', () => focusDistributionById(focusParam));
-        }
+        focusDistributionById(focusParam);
     }
 
     const destroy = () => {
@@ -1300,19 +1251,17 @@ export function initOverviewMap(rootElement) {
         window.removeEventListener('resize', boundResize);
         document.removeEventListener('click', boundDocClick);
         window.removeEventListener('focus-distribution-on-map', boundFocusHandler);
-        clearInspectPopup();
         sppgMarkers.forEach(item => item.marker.remove());
         schoolMarkers.forEach(item => item.marker.remove());
         simController.destroy();
-        routeRenderer.destroy();
-        threeLayer.dispose();
+        vanOverlay.dispose();
         engine.destroy();
         delete rootElement.dataset.mbgInitialized;
     };
 
-    window.mbgOverviewMap = map;
-    window.mbgThreeWorld = threeLayer;
-    window.mbgTrafficAndRoute = trafficAndRoute;
+    window.mbgOverviewMap = engine.getMap();
+    window.mbgGoogleMapEngine = engine;
+    window.mbgVanOverlay = vanOverlay;
     window.mbgOverviewMapDestroy = destroy;
     return destroy;
 }

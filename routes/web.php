@@ -87,24 +87,34 @@ Route::middleware('auth')->group(function () {
     Route::get('/reports/export-pdf', [ReportController::class, 'exportPdf'])->name('reports.exportPdf');
     Route::get('/reports/export-excel', [ReportController::class, 'exportExcel'])->name('reports.exportExcel');
 
-    // API Rute, Pencarian Global, Timeline & Telemetri GPS (Open-Source + Free-Tier Stack)
+    // API Rute, Pencarian Global, Timeline & Telemetri GPS (Google Maps Platform + Fallback)
     Route::prefix('api')->group(function () {
         Route::get('/command-search', \App\Http\Controllers\Api\CommandSearchController::class)->name('api.command-search');
-        Route::get('/route', [\App\Http\Controllers\Api\RouteController::class, 'compute'])->name('api.route');
-        Route::get('/isochrone', [\App\Http\Controllers\Api\RouteController::class, 'isochrone'])->name('api.isochrone');
-        Route::get('/distributions/live-locations', [\App\Http\Controllers\Api\DistributionLocationController::class, 'live'])->name('api.distributions.live');
+        Route::get('/route', [\App\Http\Controllers\Api\RouteController::class, 'compute'])
+            ->middleware('throttle:30,1')
+            ->name('api.route');
+        Route::get('/isochrone', [\App\Http\Controllers\Api\RouteController::class, 'isochrone'])
+            ->middleware('throttle:30,1')
+            ->name('api.isochrone');
+        Route::get('/distributions/live-locations', [\App\Http\Controllers\Api\DistributionLocationController::class, 'live'])
+            ->middleware('throttle:60,1')
+            ->name('api.distributions.live');
         Route::get('/distributions/{distribution}/detail', [DistributionController::class, 'detail'])->name('api.distributions.detail');
-        Route::post('/distributions/{distribution}/location', [\App\Http\Controllers\Api\DistributionLocationController::class, 'store'])->name('api.distribution.location');
+        Route::post('/distributions/{distribution}/location', [\App\Http\Controllers\Api\DistributionLocationController::class, 'store'])
+            ->middleware('throttle:60,1')
+            ->name('api.distribution.location');
+        Route::post('/ai/analyze', [\App\Http\Controllers\Api\AiAdvisorController::class, 'analyze'])
+            ->middleware('throttle:15,1')
+            ->name('api.ai.analyze');
         Route::get('/map-config', function () {
             return response()->json([
-                'provider' => config('maps.provider', 'auto'),
-                'openfreemap' => config('maps.openfreemap'),
-                'photon_base_url' => config('maps.photon.base_url'),
-                'tomtom_key' => config('maps.tomtom.api_key'),
-                'maptiler_key' => config('maps.maptiler.api_key'),
+                'provider' => config('maps.provider', 'google'),
                 'google_browser_key' => config('maps.google.browser_key'),
                 'google_map_id' => config('maps.google.map_id'),
+                'openfreemap' => config('maps.openfreemap'),
+                'photon_base_url' => config('maps.photon.base_url'),
                 'ors_enabled' => !empty(config('maps.ors.api_key')),
+                'gemini_enabled' => !empty(config('maps.gemini.api_key')),
                 'available_models' => [
                     'van' => file_exists(public_path('models/mbg-van.glb')),
                 ],

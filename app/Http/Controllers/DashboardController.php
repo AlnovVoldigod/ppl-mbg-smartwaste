@@ -30,13 +30,13 @@ class DashboardController extends Controller
         $dailyOps = $metrics->getDailyOperations($user);
 
         $mapConfig = [
-            'provider' => config('maps.provider', 'auto'),
+            'provider' => config('maps.provider', 'google'),
+            'google_browser_key' => config('maps.google.browser_key'),
+            'google_map_id' => config('maps.google.map_id'),
             'openfreemap' => config('maps.openfreemap'),
             'photon_base_url' => config('maps.photon.base_url'),
             'tomtom_key' => config('maps.tomtom.api_key'),
             'maptiler_key' => config('maps.maptiler.api_key'),
-            'google_browser_key' => config('maps.google.browser_key'),
-            'google_map_id' => config('maps.google.map_id'),
             'ors_enabled' => !empty(config('maps.ors.api_key')),
             'available_models' => [
                 'van' => file_exists(public_path('models/mbg-van.glb')),
@@ -44,7 +44,9 @@ class DashboardController extends Controller
             'bounds' => config('maps.bounds.surabaya_sidoarjo'),
         ];
 
-        return view('dashboard', array_merge($summary, compact('range', 'recentDistributions', 'dailyOps', 'mapConfig')));
+        $geminiEnabled = !empty(config('maps.gemini.api_key'));
+
+        return view('dashboard', array_merge($summary, compact('range', 'recentDistributions', 'dailyOps', 'mapConfig', 'geminiEnabled')));
     }
 
     private function normalizeRange($range): string

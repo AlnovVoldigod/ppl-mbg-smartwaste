@@ -224,12 +224,13 @@ class DashboardMetricsService
     public function getRecentDistributions(User $user, Carbon $start, Carbon $end)
     {
         return Distribution::query()
-            ->select(['id', 'production_id', 'school_id', 'sent_portions', 'status', 'created_at'])
+            ->select(['id', 'production_id', 'school_id', 'sent_portions', 'received_portions', 'discrepancy_notes', 'confirmed_by', 'confirmed_at', 'status', 'created_at'])
             ->when($user->isSppg(), fn ($q) => $q->whereHas('production', fn ($p) => $p->where('sppg_id', $user->sppg_id)))
             ->when($user->isSekolah(), fn ($q) => $q->where('school_id', $user->school_id))
             ->whereHas('production', fn ($q) => $q->whereBetween('production_date', [$start->toDateString(), $end->toDateString() . ' 23:59:59']))
             ->with([
                 'school:id,name',
+                'confirmedByUser:id,name',
                 'production:id,sppg_id,menu_id,production_date',
                 'production.menu:id,name',
                 'production.sppg:id,name',
@@ -276,12 +277,11 @@ class DashboardMetricsService
             })
             ->count();
 
-        // 4. Sisa Pangan & Verifikasi Wadah
+        // 4. Sisa Pangan & Penjemputan/Verifikasi Wadah oleh SPPG
         $todayWastePortions = (int) $this->foodWastesQuery($user, $today, $today)->sum('wasted_portions');
         $unverifiedPackagingQuery = PackagingWaste::query()
             ->where('verified_by_sppg', false)
             ->where('reusable_containers_sent', '>', 0)
-            ->where('reusable_containers_returned', '>', 0)
             ->whereHas('distribution', fn ($d) => $d->where('status', 'Diterima'))
             ->when($user->isSppg(), fn ($q) => $q->whereHas('distribution.production', fn ($p) => $p->where('sppg_id', $user->sppg_id)))
             ->when($user->isSekolah(), fn ($q) => $q->whereHas('distribution', fn ($d) => $d->where('school_id', $user->school_id)));

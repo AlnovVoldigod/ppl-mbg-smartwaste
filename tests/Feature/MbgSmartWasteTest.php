@@ -410,4 +410,114 @@ class MbgSmartWasteTest extends TestCase
         $this->assertStringContainsString('public', $cacheControl);
         $this->assertStringContainsString('max-age=604800', $cacheControl);
     }
+
+    public function test_school_receipt_confirmation_enforces_state_machine_and_discrepancy_notes()
+    {
+        $prod = Production::where('sppg_id', $this->sppgUser->sppg_id)->firstOrFail();
+
+        // 1. Newly packed distribution cannot be confirmed by school until SPPG dispatches it
+        $packed = Distribution::create([
+            'production_id' => $prod->id,
+            'school_id' => $this->schoolUser->school_id,
+            'sent_portions' => 250,
+            'status' => 'Dikemas',
+        ]);
+
+        $this->actingAs($this->schoolUser)
+            ->post("/school-receipts/{$packed->id}/confirm", [
+                'received_portions' => 250,
+            ])
+            ->assertStatus(409);
+
+        // 2. SPPG dispatches (Dikemas -> Dalam Perjalanan), and SPPG cannot confirm receipt on school's behalf
+        $this->actingAs($this->sppgUser)
+            ->patch("/distributions/{$packed->id}/status", ['status' => 'Dalam Perjalanan'])
+            ->assertRedirect();
+        $this->assertEquals('Dalam Perjalanan', $packed->fresh()->status);
+
+        $this->actingAs($this->sppgUser)
+            ->post("/school-receipts/{$packed->id}/confirm", ['received_portions' => 250])
+            ->assertStatus(403);
+
+        // 3. School reports SHORT delivery without notes -> validation error
+        $this->actingAs($this->schoolUser)
+            ->post("/school-receipts/{$packed->id}/confirm", [
+                'received_portions' => 245,
+                'discrepancy_notes' => '',
+            ])
+            ->assertSessionHasErrors('discrepancy_notes');
+
+        // 4. School reports SHORT delivery WITH mandatory notes -> succeeds
+        $this->actingAs($this->schoolUser)
+            ->post("/school-receipts/{$packed->id}/confirm", [
+                'received_portions' => 245,
+                'discrepancy_notes' => '5 porsi kurang saat penghitungan fisik di gerbang sekolah.',
+            ])
+            ->assertSessionHas('success');
+
+        $packed->refresh();
+        $this->assertEquals('Diterima', $packed->status);
+        $this->assertEquals(245, $packed->received_portions);
+        $this->assertEquals(-5, $packed->discrepancy);
+        $this->assertEquals($this->schoolUser->id, $packed->confirmed_by);
+
+        // 5. School can also report EXCESS (lebih) delivery WITH notes
+        $excess = Distribution::create([
+            'production_id' => $prod->id,
+            'school_id' => $this->schoolUser->school_id,
+            'sent_portions' => 250,
+            'status' => 'Dalam Perjalanan',
+        ]);
+
+        $this->actingAs($this->schoolUser)
+            ->post("/school-receipts/{$excess->id}/confirm", [
+                'received_portions' => 255,
+                'discrepancy_notes' => 'Terdapat 5 porsi cadangan tambahan dari dapur SPPG.',
+            ])
+            ->assertSessionHas('success');
+
+        $excess->refresh();
+        $this->assertEquals('Diterima', $excess->status);
+        $this->assertEquals(255, $excess->received_portions);
+        $this->assertEquals(5, $excess->discrepancy);
+    }
+
+    public function test_container_return_is_exclusive_to_sppg_and_readonly_for_school()
+    {
+        $pw = PackagingWaste::whereHas('distribution', function ($q) {
+            $q->where('school_id', $this->schoolUser->school_id)
+                ->where('status', 'Diterima');
+        })->where('reusable_containers_sent', '>', 0)->firstOrFail();
+
+        $pw->update([
+            'reusable_containers_returned' => 0,
+            'return_status' => 'Belum Dikembalikan',
+            'verified_by_sppg' => false,
+        ]);
+
+        // School can view status read-only on index, but MUST be blocked (403) from creating/editing/verifying container return
+        $this->actingAs($this->schoolUser)->get('/packaging-wastes')->assertOk();
+        $this->actingAs($this->schoolUser)->get('/packaging-wastes/create')->assertStatus(403);
+        $this->actingAs($this->schoolUser)->get("/packaging-wastes/{$pw->id}/edit")->assertStatus(403);
+        $this->actingAs($this->schoolUser)->put("/packaging-wastes/{$pw->id}", [
+            'single_use_waste_count' => 0,
+            'single_use_waste_kg' => 0,
+            'reusable_containers_returned' => $pw->reusable_containers_sent,
+        ])->assertStatus(403);
+        $this->actingAs($this->schoolUser)->post("/packaging-wastes/{$pw->id}/verify")->assertStatus(403);
+
+        // SPPG CAN edit/record picked-up containers and confirm physical verification
+        $this->actingAs($this->sppgUser)->get("/packaging-wastes/{$pw->id}/edit")->assertOk();
+        $this->actingAs($this->sppgUser)->put("/packaging-wastes/{$pw->id}", [
+            'single_use_waste_count' => 0,
+            'single_use_waste_kg' => 0,
+            'reusable_containers_returned' => $pw->reusable_containers_sent - 2,
+            'verify_now' => 1,
+        ])->assertRedirect(route('packaging-wastes.index'));
+
+        $pw->refresh();
+        $this->assertEquals($pw->reusable_containers_sent - 2, $pw->reusable_containers_returned);
+        $this->assertEquals('Dikembalikan Sebagian', $pw->return_status);
+        $this->assertTrue((bool) $pw->verified_by_sppg);
+    }
 }

@@ -1,40 +1,27 @@
 @once
 @vite(['resources/js/maps-gl.js'])
 
-@if(!empty(config('maps.google.browser_key')))
-<script async defer src="https://maps.googleapis.com/maps/api/js?key={{ config('maps.google.browser_key') }}&libraries=routes,geometry"></script>
-@endif
-
 <style>
 .map-mode-btn.active {
     background-color: #047857 !important;
     color: #FFFFFF !important;
 }
-.maplibregl-popup-content {
+.mbg-map-root .gm-style-iw-c {
     border-radius: 0.75rem !important;
     border: 1px solid #E2E8F0 !important;
     box-shadow: 0 10px 25px rgba(15, 23, 42, 0.12) !important;
     padding: 0 !important;
 }
-.maplibregl-ctrl-bottom-right {
-    bottom: var(--mbg-nav-bottom, 0.75rem) !important;
-    right: var(--mbg-nav-right, 0.75rem) !important;
-    margin: 0 !important;
-}
-.maplibregl-ctrl-bottom-right .maplibregl-ctrl {
-    margin: 0 !important;
-}
-.maplibregl-ctrl-top-right {
-    top: 0.75rem !important;
-    right: 0.75rem !important;
-}
-.maplibregl-ctrl-top-right .maplibregl-ctrl-attrib.maplibregl-compact:not(:hover):not(:focus-within) {
-    width: 24px !important;
-    height: 24px !important;
+.mbg-map-root .gm-style-iw-d {
+    overflow: visible !important;
     padding: 0 !important;
-    overflow: hidden;
-    background: rgba(255, 255, 255, 0.88);
-    backdrop-filter: blur(12px);
+}
+.mbg-map-root .gm-style-iw-chr {
+    display: none !important;
+}
+.mbg-gmap-nav-controls {
+    bottom: var(--mbg-nav-bottom, 1.85rem) !important;
+    right: var(--mbg-nav-right, 0.75rem) !important;
 }
 .mbg-nav-group {
     background-color: rgba(255, 255, 255, 0.88) !important;
@@ -43,10 +30,10 @@
     border-color: rgba(226, 232, 240, 0.8) !important;
 }
 .mbg-map-root .mbg-layer-switcher {
-    bottom: var(--mbg-switcher-bottom, 0.75rem);
+    bottom: var(--mbg-switcher-bottom, 2.25rem);
 }
 .mbg-map-root [data-floating-dock-slot] {
-    bottom: var(--mbg-dock-bottom, 0.75rem);
+    bottom: var(--mbg-dock-bottom, 1.85rem);
 }
 @media (min-width: 768px) {
     .mbg-map-root:has([data-sppg-drawer][data-drawer-open="true"]) [data-floating-dock-slot] {
@@ -60,8 +47,7 @@
         padding-left: 0 !important;
         padding-right: 0 !important;
     }
-    .mbg-map-root:has([data-sppg-drawer][data-drawer-open="true"]) .maplibregl-ctrl-bottom-right,
-    .mbg-map-root:has([data-sppg-drawer][data-drawer-open="true"]) .maplibregl-ctrl-top-right {
+    .mbg-map-root:has([data-sppg-drawer][data-drawer-open="true"]) .mbg-gmap-nav-controls {
         right: 20.75rem !important;
     }
 }

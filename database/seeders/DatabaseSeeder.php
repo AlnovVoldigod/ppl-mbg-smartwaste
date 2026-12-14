@@ -298,9 +298,10 @@ class DatabaseSeeder extends Seeder
                     'recorded_by' => $schoolUser->id,
                 ]);
 
-                // Packaging waste
+                // Packaging waste (leave yesterday's i=1 unverified for SPPG pickup demo)
                 $isReusable = ($menu->packaging_type === 'Wadah Guna Ulang');
-                $returned1 = $isReusable ? $sent1 - ($i % 4) : 0;
+                $isPendingPickup = ($i === 1 && $isReusable);
+                $returned1 = $isPendingPickup ? 0 : ($isReusable ? $sent1 - ($i % 4) : 0);
                 PackagingWaste::create([
                     'distribution_id' => $dist1->id,
                     'recorded_date' => $date,
@@ -308,8 +309,10 @@ class DatabaseSeeder extends Seeder
                     'single_use_waste_kg' => $isReusable ? 0.00 : round($sent1 * 0.015, 2),
                     'reusable_containers_sent' => $isReusable ? $sent1 : 0,
                     'reusable_containers_returned' => $returned1,
-                    'return_status' => $isReusable && $returned1 < $sent1 ? 'Dikembalikan Sebagian' : 'Lengkap',
-                    'verified_by_sppg' => true,
+                    'return_status' => $isPendingPickup
+                        ? 'Belum Dikembalikan'
+                        : ($isReusable && $returned1 < $sent1 ? 'Dikembalikan Sebagian' : 'Lengkap'),
+                    'verified_by_sppg' => !$isPendingPickup,
                 ]);
             }
 

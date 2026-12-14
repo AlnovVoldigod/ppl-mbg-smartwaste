@@ -13,7 +13,7 @@ export default defineConfig({
         }),
     ],
     optimizeDeps: {
-        include: ['maplibre-gl', 'three'],
+        include: ['@googlemaps/js-api-loader', 'maplibre-gl', 'three'],
     },
     build: {
         chunkSizeWarningLimit: 900,
@@ -22,6 +22,9 @@ export default defineConfig({
                 manualChunks(id) {
                     if (id.includes('node_modules/three')) {
                         return 'vendor-three';
+                    }
+                    if (id.includes('node_modules/@googlemaps')) {
+                        return 'vendor-google-maps';
                     }
                     if (id.includes('node_modules/maplibre-gl')) {
                         return 'vendor-maplibre';

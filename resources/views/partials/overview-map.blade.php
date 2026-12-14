@@ -4,13 +4,13 @@
     $resolvedMapData = $mapData ?? [];
     if (!isset($resolvedMapData['config'])) {
         $resolvedMapData['config'] = [
-            'provider' => config('maps.provider', 'auto'),
+            'provider' => config('maps.provider', 'google'),
+            'google_browser_key' => config('maps.google.browser_key'),
+            'google_map_id' => config('maps.google.map_id'),
             'openfreemap' => config('maps.openfreemap'),
             'photon_base_url' => config('maps.photon.base_url'),
             'tomtom_key' => config('maps.tomtom.api_key'),
             'maptiler_key' => config('maps.maptiler.api_key'),
-            'google_browser_key' => config('maps.google.browser_key'),
-            'google_map_id' => config('maps.google.map_id'),
             'ors_enabled' => !empty(config('maps.ors.api_key')),
             'available_models' => [
                 'van' => file_exists(public_path('models/mbg-van.glb')),
@@ -24,8 +24,8 @@
 
     <div class="relative w-full rounded-xl overflow-hidden border border-[#E2E8F0] bg-slate-100 flex-1 min-h-[404px] sm:min-h-[480px] lg:min-h-[520px]">
 
-        <!-- MapLibre GL Canvas Container (Triggers Dynamic Import Only When Present) -->
-        <div id="mbg-map-container" data-map-container class="w-full h-full min-h-[404px] sm:min-h-[480px] lg:min-h-[520px] z-0" aria-label="Peta 3D Distribusi MBG Surabaya–Sidoarjo"></div>
+        <!-- Google Maps Platform Canvas Container (Triggers Dynamic Import Only When Present) -->
+        <div id="mbg-map-container" data-map-container class="w-full h-full min-h-[404px] sm:min-h-[480px] lg:min-h-[520px] z-0" aria-label="Peta Operasional Distribusi MBG Surabaya–Sidoarjo"></div>
 
         <!-- 1. TOP-LEFT: Single Clean Search Bar + 3 Quick Filter Chips (Light Frosted Glass) -->
         <div data-map-search-zone class="absolute top-3 left-3 z-30 w-[calc(100%-1.5rem)] max-w-[300px] sm:w-72">
@@ -67,7 +67,7 @@
         </div>
 
         <!-- Traffic Reroute Prompt (Light Frosted Glass) -->
-        <div data-reroute-card class="mbg-frosted-glass hidden absolute top-24 left-3 z-30 w-64 border-l-4 border-l-amber-500 rounded-xl shadow-xl p-3 space-y-2 animate-fade-up">
+        <div data-reroute-card class="mbg-frosted-glass hidden absolute top-[108px] left-3 z-30 w-64 border-l-4 border-l-amber-500 rounded-xl shadow-xl p-3 space-y-2 animate-fade-up">
             <div class="flex items-start gap-2.5">
                 <div class="w-7 h-7 rounded-md bg-amber-100 text-amber-700 flex items-center justify-center flex-shrink-0">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z"/></svg>
@@ -81,8 +81,8 @@
                 <button type="button" data-reroute-accept class="btn-press flex-1 min-h-[40px] px-2.5 bg-[#047857] hover:bg-[#065F46] text-white text-xs font-semibold rounded-lg transition-colors">
                     Alihkan Rute
                 </button>
-                <button type="button" data-reroute-decline class="btn-press min-h-[40px] min-w-[40px] px-3 bg-slate-100 hover:bg-slate-200 text-[#0F172A] text-xs font-medium rounded-lg transition-colors">
-                    Abaikan
+                <button type="button" data-reroute-decline class="btn-press min-h-[40px] min-w-[40px] px-2.5 bg-slate-100 hover:bg-slate-200 text-[#0F172A] text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap">
+                    Tetap di Rute Awal
                 </button>
             </div>
         </div>
@@ -102,7 +102,7 @@
                 <button type="button" data-mode-satellite class="map-mode-btn btn-press w-full min-h-[40px] px-2.5 rounded-lg text-left text-xs font-medium text-[#475569] hover:bg-slate-100 flex items-center justify-between transition-colors">
                     <span class="flex items-center gap-2">
                         <span class="w-4 h-4 rounded bg-emerald-900 border border-emerald-700 flex-shrink-0"></span>
-                        <span>Satelit</span>
+                        <span>Satelit Hybrid</span>
                     </span>
                     <svg data-mode-check="satellite" class="hidden w-4 h-4 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5"/></svg>
                 </button>
@@ -277,7 +277,8 @@
                         </div>
                         <div class="p-2.5 rounded-lg border border-[#E2E8F0] bg-slate-50">
                             <span class="text-[10px] text-[#64748B] block">Durasi</span>
-                            <strong data-drawer-duration class="text-sm font-bold text-[#0F172A] tabular-nums">-</strong>
+                            <strong data-drawer-duration class="text-sm font-bold text-[#0F172A] tabular-nums block">-</strong>
+                            <span data-drawer-traffic-delay class="hidden mt-0.5 inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold tabular-nums"></span>
                         </div>
                     </div>
 
@@ -286,13 +287,29 @@
                         <strong data-drawer-eta class="text-base font-bold text-[#047857] tabular-nums">-</strong>
                     </div>
 
+                    <!-- Indikator SLA Mutu & Keamanan Pangan MBG -->
+                    <div data-drawer-sla-box class="hidden p-2.5 rounded-lg border border-emerald-200 bg-emerald-50/70 space-y-1.5">
+                        <div class="flex flex-wrap items-center justify-between gap-1.5">
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-[#475569] font-heading whitespace-nowrap">SLA Mutu Pangan</span>
+                            <span data-drawer-sla-badge class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-[#047857] text-white">Aman</span>
+                        </div>
+                        <p data-drawer-sla-message class="text-[11px] leading-snug text-emerald-900"></p>
+                        <button type="button" data-drawer-sla-alt-btn class="hidden btn-press w-full min-h-[36px] px-2.5 rounded-lg bg-[#047857] hover:bg-[#065F46] text-white text-[11px] font-semibold transition-colors">
+                            Beralih ke Rute Alternatif
+                        </button>
+                    </div>
+
                     <div class="flex items-center justify-between text-xs py-1 border-b border-slate-100">
                         <span class="text-[#64748B]">Muatan Porsi:</span>
                         <strong data-drawer-portions class="font-semibold text-[#0F172A] tabular-nums">-</strong>
                     </div>
-                    <div class="flex items-center justify-between text-xs py-1">
+                    <div class="flex items-center justify-between text-xs py-1 border-b border-slate-100">
                         <span class="text-[#64748B]">Status:</span>
                         <span data-drawer-status class="font-semibold text-[#047857]">-</span>
+                    </div>
+                    <div class="flex items-center justify-between text-xs py-1">
+                        <span class="text-[#64748B]">Sumber Rute:</span>
+                        <span data-drawer-routing-source class="inline-flex items-center px-1.5 py-0.5 rounded border border-slate-200 bg-slate-100 text-slate-700 text-[10px] font-semibold">-</span>
                     </div>
 
                     <div data-drawer-steps-container class="hidden pt-3 border-t border-[#E2E8F0] space-y-2">

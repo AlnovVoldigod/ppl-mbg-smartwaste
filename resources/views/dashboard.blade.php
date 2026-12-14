@@ -338,6 +338,128 @@
                 </div>
             </section>
 
+            <!-- Google AI Studio (Gemini) Operational Route & Waste Advisor -->
+            <section
+                data-reveal
+                aria-label="Asisten Analisis Rute dan Waste Google AI Studio"
+                class="sl-surface p-5"
+                x-data="{
+                    focus: 'all',
+                    range: '{{ $range }}',
+                    loading: false,
+                    error: '',
+                    result: null,
+                    geminiConfigured: {{ ($geminiEnabled ?? false) ? 'true' : 'false' }},
+                    async runAnalysis() {
+                        if (this.loading) return;
+                        this.loading = true;
+                        this.error = '';
+                        try {
+                            const csrf = document.querySelector('meta[name=csrf-token]')?.getAttribute('content') || '';
+                            const res = await fetch('{{ route('api.ai.analyze') }}', {
+                                method: 'POST',
+                                headers: {
+                                    'Content-Type': 'application/json',
+                                    'Accept': 'application/json',
+                                    'X-CSRF-TOKEN': csrf,
+                                },
+                                body: JSON.stringify({ focus: this.focus, range: this.range }),
+                            });
+                            if (!res.ok) throw new Error('Gagal memuat analisis AI.');
+                            this.result = await res.json();
+                            this.geminiConfigured = Boolean(this.result.gemini_configured);
+                        } catch (e) {
+                            this.error = e.message || 'Terjadi kendala saat menganalisis data operasional.';
+                        } finally {
+                            this.loading = false;
+                        }
+                    }
+                }"
+            >
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-[#EFECE5]">
+                    <div class="min-w-0">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <h3 class="text-xs font-semibold text-[#141413] tracking-[-0.01em]">Asisten Analisis Rute &amp; Waste</h3>
+                            <span
+                                class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border"
+                                :class="result?.provider === 'google_ai_studio' || geminiConfigured ? 'bg-emerald-50 text-[#0D5C46] border-emerald-200' : 'bg-[#F9F8F5] text-[#575651] border-[#E5E2D9]'"
+                                x-text="result?.provider_label || (geminiConfigured ? 'Google AI Studio · Gemini' : 'Analitik Lokal · Siap Google AI Studio')"
+                            ></span>
+                        </div>
+                        <p class="text-[11px] text-[#8C8A82] mt-0.5">Evaluasi SLA mutu pangan, koridor rute Surabaya&ndash;Sidoarjo, selisih porsi, dan sisa pangan</p>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2">
+                        <div class="inline-flex items-center rounded-lg bg-[#F5F3EE] p-0.5 border border-[#E5E2D9]">
+                            <button type="button" @click="focus = 'all'" :class="focus === 'all' ? 'bg-white text-[#141413] shadow-2xs font-semibold' : 'text-[#575651] hover:text-[#141413]'" class="px-2.5 py-1.5 rounded-md text-[11px] transition-colors">Semua</button>
+                            <button type="button" @click="focus = 'route'" :class="focus === 'route' ? 'bg-white text-[#141413] shadow-2xs font-semibold' : 'text-[#575651] hover:text-[#141413]'" class="px-2.5 py-1.5 rounded-md text-[11px] transition-colors">Rute &amp; SLA</button>
+                            <button type="button" @click="focus = 'waste'" :class="focus === 'waste' ? 'bg-white text-[#141413] shadow-2xs font-semibold' : 'text-[#575651] hover:text-[#141413]'" class="px-2.5 py-1.5 rounded-md text-[11px] transition-colors">Sisa Pangan</button>
+                        </div>
+
+                        <button
+                            type="button"
+                            @click="runAnalysis()"
+                            :disabled="loading"
+                            data-ai-analyze-btn
+                            class="btn-press inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3.5 rounded-lg bg-[#0D5C46] hover:bg-[#094534] disabled:opacity-60 text-white text-xs font-semibold transition-colors whitespace-nowrap"
+                        >
+                            <svg x-show="!loading" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09z"/></svg>
+                            <svg x-show="loading" x-cloak class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"></path></svg>
+                            <span x-text="loading ? 'Menganalisis...' : (result ? 'Perbarui Analisis' : 'Analisis Sekarang')"></span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Error Banner -->
+                <div x-show="error" x-cloak class="mt-3 px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700" x-text="error"></div>
+
+                <!-- Initial Prompt State -->
+                <div x-show="!result && !loading" class="mt-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#575651]">
+                    <p>Klik <strong class="font-semibold text-[#141413]">Analisis Sekarang</strong> untuk merangkum kondisi distribusi, SLA mutu pangan, selisih porsi, dan prioritas mitigasi limbah sesuai peran Anda.</p>
+                    <span x-show="!geminiConfigured" class="text-[11px] font-mono text-[#8C8A82] whitespace-nowrap">Gratis via GEMINI_API_KEY (.env)</span>
+                </div>
+
+                <!-- Loading Shimmer -->
+                <div x-show="loading" x-cloak class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div class="h-20 rounded-xl skeleton-shimmer"></div>
+                    <div class="h-20 rounded-xl skeleton-shimmer"></div>
+                </div>
+
+                <!-- Structured AI Output -->
+                <div x-show="result && !loading" x-cloak data-ai-result-panel class="mt-4 space-y-3.5">
+                    <div class="p-3.5 rounded-xl bg-[#F9F8F5] border border-[#E5E2D9]">
+                        <div class="flex items-center justify-between gap-2 mb-1">
+                            <span class="text-[10px] font-mono uppercase tracking-[0.08em] text-[#8C8A82]">Ringkasan Eksekutif</span>
+                            <span class="text-[10.5px] font-mono text-[#8C8A82] tabular-nums" x-text="result?.generated_at"></span>
+                        </div>
+                        <p class="text-xs leading-relaxed text-[#141413]" x-text="result?.analysis?.ringkasan"></p>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div class="p-3.5 rounded-xl border border-[#EFECE5] bg-white">
+                            <span class="text-[10px] font-mono uppercase tracking-[0.08em] text-[#0D5C46] block mb-1">Analisis Rute &amp; SLA Pangan</span>
+                            <p class="text-xs leading-relaxed text-[#575651]" x-text="result?.analysis?.analisis_rute"></p>
+                        </div>
+                        <div class="p-3.5 rounded-xl border border-[#EFECE5] bg-white">
+                            <span class="text-[10px] font-mono uppercase tracking-[0.08em] text-[#B45309] block mb-1">Sisa Pangan &amp; Wadah Ompreng</span>
+                            <p class="text-xs leading-relaxed text-[#575651]" x-text="result?.analysis?.analisis_waste"></p>
+                        </div>
+                    </div>
+
+                    <div x-show="result?.analysis?.rekomendasi_aksi?.length" class="pt-1">
+                        <span class="text-[10px] font-mono uppercase tracking-[0.08em] text-[#8C8A82] block mb-2">Rekomendasi Tindakan Prioritas</span>
+                        <ul class="space-y-1.5">
+                            <template x-for="(item, idx) in (result?.analysis?.rekomendasi_aksi || [])" :key="idx">
+                                <li class="flex items-start gap-2 text-xs text-[#141413]">
+                                    <span class="mt-0.5 inline-flex items-center justify-center w-4 h-4 rounded-full bg-emerald-50 text-[#0D5C46] border border-emerald-200 font-mono text-[10px] font-semibold flex-shrink-0" x-text="idx + 1"></span>
+                                    <span class="leading-snug" x-text="item"></span>
+                                </li>
+                            </template>
+                        </ul>
+                    </div>
+                </div>
+            </section>
+
             <!-- Minimalist Analytics Pair -->
             <div class="grid grid-cols-1 xl:grid-cols-12 gap-5">
                 <div data-reveal class="xl:col-span-8 sl-surface p-5">
@@ -421,7 +543,7 @@
                 <!-- Returned Containers Verification -->
                 <div>
                     <div class="flex items-center justify-between text-[11px] mb-2">
-                        <span class="font-medium text-[#575651]">Pengesahan Wadah Pulang</span>
+                        <span class="font-medium text-[#575651]">Penjemputan &amp; Sah Wadah</span>
                         <a href="{{ route('packaging-wastes.index', ['verified' => '0']) }}" class="font-mono text-[10.5px] text-[#0D5C46] hover:underline">Semua</a>
                     </div>
                     @if($unverifiedPackagings->isEmpty())
@@ -429,17 +551,23 @@
                     @else
                         <div class="divide-y divide-[#EFECE5] border-y border-[#EFECE5]">
                             @foreach($unverifiedPackagings as $pkg)
-                            <div class="py-2.5 flex items-center justify-between gap-2.5">
+                            <div class="py-2.5 flex items-center justify-between gap-2">
                                 <div class="min-w-0">
                                     <p class="text-xs font-semibold text-[#141413] truncate">{{ $pkg->distribution->school->name ?? '-' }}</p>
                                     <p class="text-[11px] font-mono text-[#0D5C46] tabular-nums">{{ $pkg->reusable_containers_returned }}/{{ $pkg->reusable_containers_sent }} ompreng</p>
                                 </div>
-                                <form action="{{ route('packaging-wastes.verifyReturn', $pkg->id) }}" method="POST" class="flex-shrink-0">
-                                    @csrf
-                                    <button type="submit" data-loading-text="..." class="sl-btn-secondary btn-press min-h-[34px] px-3 rounded-lg text-[11px] font-semibold whitespace-nowrap">
-                                        Sahkan
-                                    </button>
-                                </form>
+                                <div class="flex items-center gap-1.5 flex-shrink-0">
+                                    <a href="{{ route('packaging-wastes.edit', $pkg->id) }}" class="sl-btn-secondary btn-press min-h-[32px] px-2.5 rounded-lg text-[11px] font-medium inline-flex items-center">Catat</a>
+                                    <form action="{{ route('packaging-wastes.verifyReturn', $pkg->id) }}" method="POST">
+                                        @csrf
+                                        @if($pkg->reusable_containers_returned == 0)
+                                        <input type="hidden" name="mark_full_returned" value="1">
+                                        @endif
+                                        <button type="submit" data-loading-text="..." class="sl-btn-primary btn-press min-h-[32px] px-2.5 rounded-lg text-[11px] font-semibold whitespace-nowrap">
+                                            Sahkan
+                                        </button>
+                                    </form>
+                                </div>
                             </div>
                             @endforeach
                         </div>
@@ -475,7 +603,10 @@
                              this.confirmOpen = true;
                          },
                          adjustPortions(delta) {
-                             this.receivedPortions = Math.max(0, Math.min(this.sentPortions, Number(this.receivedPortions || 0) + delta));
+                             this.receivedPortions = Math.max(0, Math.min(this.sentPortions + 500, Number(this.receivedPortions || 0) + delta));
+                         },
+                         get diff() {
+                             return Number(this.receivedPortions || 0) - Number(this.sentPortions || 0);
                          }
                      }"
                      class="sl-surface p-5 space-y-4">
@@ -523,12 +654,12 @@
                 @endif
 
                 <div class="space-y-2 pt-1">
-                    <a href="{{ $packagingQuickUrl }}" class="sl-btn-secondary btn-press w-full min-h-[40px] px-3.5 rounded-[10px] text-xs font-medium flex items-center justify-between">
-                        <span>Input Sampah Kemasan</span>
-                        <span class="text-[#8C8A82]">&rarr;</span>
-                    </a>
                     <a href="{{ route('school-receipts.index') }}" class="sl-btn-secondary btn-press w-full min-h-[40px] px-3.5 rounded-[10px] text-xs font-medium flex items-center justify-between">
                         <span>Riwayat Penerimaan Sekolah</span>
+                        <span class="text-[#8C8A82]">&rarr;</span>
+                    </a>
+                    <a href="{{ route('packaging-wastes.index') }}" class="sl-btn-secondary btn-press w-full min-h-[40px] px-3.5 rounded-[10px] text-xs font-medium flex items-center justify-between">
+                        <span>Pantau Status Penjemputan Wadah</span>
                         <span class="text-[#8C8A82]">&rarr;</span>
                     </a>
                 </div>
@@ -562,20 +693,30 @@
                             </div>
 
                             <div>
-                                <label class="block text-xs font-medium text-[#141413] mb-1.5">Porsi Diterima Layak</label>
+                                <label class="block text-xs font-medium text-[#141413] mb-1.5">Porsi Aktual Diterima di Sekolah</label>
                                 <div class="inline-flex w-full items-stretch rounded-[10px] border border-[#E7E5DE] bg-white overflow-hidden focus-within:border-[#0D5C46]">
                                     <button type="button" @click="adjustPortions(-10)" class="btn-press min-h-[44px] px-2.5 bg-[#F9F8F5] hover:bg-[#EFECE5] text-[11px] font-mono font-semibold text-[#575651] border-r border-[#E7E5DE]">-10</button>
                                     <button type="button" @click="adjustPortions(-1)" class="btn-press min-h-[44px] px-3 bg-[#F9F8F5] hover:bg-[#EFECE5] text-[11px] font-mono font-semibold text-[#575651] border-r border-[#E7E5DE]">-1</button>
-                                    <input type="number" name="received_portions" x-model.number="receivedPortions" min="0" :max="sentPortions" required
+                                    <input type="number" name="received_portions" x-model.number="receivedPortions" min="0" :max="sentPortions + 500" required
                                            class="min-w-0 flex-1 text-center text-sm font-mono font-semibold border-0 focus:outline-none tabular-nums">
                                     <button type="button" @click="adjustPortions(1)" class="btn-press min-h-[44px] px-3 bg-[#F9F8F5] hover:bg-[#EDF5F1] text-[11px] font-mono font-semibold text-[#0D5C46] border-l border-[#E7E5DE]">+1</button>
                                     <button type="button" @click="adjustPortions(10)" class="btn-press min-h-[44px] px-2.5 bg-[#F9F8F5] hover:bg-[#EDF5F1] text-[11px] font-mono font-semibold text-[#0D5C46] border-l border-[#E7E5DE]">+10</button>
                                 </div>
+                                <div class="mt-2 px-3 py-1.5 rounded-lg text-[11px] font-medium border"
+                                     :class="diff === 0 ? 'bg-[#EDF5F1] border-[#0D5C46]/20 text-[#0D5C46]' : (diff < 0 ? 'bg-[#FEF2F2] border-[#C23030]/25 text-[#C23030]' : 'bg-[#FFFBEB] border-[#B45309]/25 text-[#B45309]')">
+                                    <template x-if="diff === 0"><span>Sesuai kiriman SPPG.</span></template>
+                                    <template x-if="diff < 0"><span>Kurang <strong class="font-mono" x-text="Math.abs(diff)"></strong> porsi &mdash; wajib isi catatan selisih.</span></template>
+                                    <template x-if="diff > 0"><span>Lebih <strong class="font-mono" x-text="'+' + diff"></strong> porsi &mdash; wajib isi catatan selisih.</span></template>
+                                </div>
                             </div>
 
                             <div>
-                                <label class="block text-xs font-medium text-[#141413] mb-1.5">Catatan Kondisi / Selisih (Opsional)</label>
-                                <input type="text" name="discrepancy_notes" x-model="discrepancyNotes" placeholder="Contoh: 2 wadah tumpah di jalan"
+                                <label class="block text-xs font-medium text-[#141413] mb-1.5">
+                                    Catatan Kondisi / Selisih
+                                    <span x-show="diff !== 0" class="text-[#C23030] font-semibold">* (Wajib)</span>
+                                    <span x-show="diff === 0" class="text-[#8C8A82] font-normal">(Opsional)</span>
+                                </label>
+                                <input type="text" name="discrepancy_notes" x-model="discrepancyNotes" :required="diff !== 0" :minlength="diff !== 0 ? 5 : null" placeholder="Contoh: 5 porsi kurang dari surat jalan"
                                        class="sl-input w-full h-11 px-3.5 text-xs">
                             </div>
 
@@ -758,6 +899,11 @@
                                 </td>
                                 <td class="py-3.5 px-3.5 text-right font-mono font-semibold text-[#141413] whitespace-nowrap tabular-nums">
                                     {{ number_format($rd->sent_portions, 0, ',', '.') }}
+                                    @if($rd->received_portions !== null)
+                                        <span class="block text-[10px] font-normal {{ $rd->discrepancy === 0 ? 'text-[#0D5C46]' : ($rd->discrepancy < 0 ? 'text-[#C23030]' : 'text-[#B45309]') }}">
+                                            Terima {{ number_format($rd->received_portions, 0, ',', '.') }}@if($rd->discrepancy != 0) ({{ $rd->discrepancy > 0 ? '+'.$rd->discrepancy : $rd->discrepancy }})@endif
+                                        </span>
+                                    @endif
                                 </td>
                                 <td class="py-3.5 px-3.5 whitespace-nowrap">
                                     @if($rd->status === 'Diterima')

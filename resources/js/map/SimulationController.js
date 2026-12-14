@@ -1,37 +1,19 @@
-import { shortestAngleDelta } from './ThreeWorldEngine.js';
+import {
+    calculateBearing,
+    haversineMeters,
+    shortestAngleDelta,
+} from './mbgMapLogic.js';
 
-export function calculateBearing(p1, p2) {
-    const toRad = d => (d * Math.PI) / 180;
-    const toDeg = r => (r * 180) / Math.PI;
-    const y = Math.sin(toRad(p2[0] - p1[0])) * Math.cos(toRad(p2[1]));
-    const x =
-        Math.cos(toRad(p1[1])) * Math.sin(toRad(p2[1])) -
-        Math.sin(toRad(p1[1])) * Math.cos(toRad(p2[1])) * Math.cos(toRad(p2[0] - p1[0]));
-    return (toDeg(Math.atan2(y, x)) + 360) % 360;
-}
-
-export function haversineMeters(p1, p2) {
-    const R = 6371000;
-    const toRad = d => (d * Math.PI) / 180;
-    const dLat = toRad(p2[1] - p1[1]);
-    const dLng = toRad(p2[0] - p1[0]);
-    const a =
-        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-        Math.cos(toRad(p1[1])) * Math.cos(toRad(p2[1])) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
-    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
+export { calculateBearing, haversineMeters };
 
 /**
- * Coordinates MBG van physics, congestion-aware deceleration & dynamic brake lights,
- * shortest-angle steering, damped 3D Follow-Cam (pitch: 64, zoom: 17.5),
- * and ETag-cached Live GPS polling.
+ * Coordinates MBG delivery van simulation physics, congestion-aware deceleration & brake lights,
+ * shortest-angle steering, damped Follow-Cam on Google Maps Platform, and ETag-cached Live GPS polling.
  */
 export class SimulationController {
-    constructor(mapEngine, threeWorld, routeRenderer, options = {}) {
+    constructor(mapEngine, vanOverlay, options = {}) {
         this.mapEngine = mapEngine;
-        this.threeWorld = threeWorld;
-        this.routeRenderer = routeRenderer;
-        this.trafficAndRoute = options.trafficAndRoute || null;
+        this.vanOverlay = vanOverlay;
         this.onTelemetryUpdate = options.onTelemetryUpdate || null;
         this.onStateChange = options.onStateChange || null;
         this.onFollowCamChange = options.onFollowCamChange || null;
@@ -55,31 +37,75 @@ export class SimulationController {
         this.cameraBearing = 0;
         this.lastFrameTs = null;
         this.animFrameId = null;
+
+        // Congestion zone tracking (fractional route progress [0..1])
+        this.congestionZone = null; // { startFrac, endFrac, severity }
         this.congestionAlertNotified = false;
 
         this.realtimeTimer = null;
         this.liveEtag = null;
         this.deviceWatchId = null;
+        this.dragListener = null;
 
-        const map = this.mapEngine.getMap();
-        this.boundDragStart = () => {
-            if (this.followCamActive) {
-                this.followCamActive = false;
-                this.followCamPausedByDrag = true;
-                this.emitFollowCam();
-            }
-        };
-        if (map) {
-            map.on('dragstart', this.boundDragStart);
+        if (this.mapEngine?.addMapListener) {
+            this.dragListener = this.mapEngine.addMapListener('dragstart', () => {
+                if (this.followCamActive) {
+                    this.followCamActive = false;
+                    this.followCamPausedByDrag = true;
+                    this.emitFollowCam();
+                }
+            });
         }
 
-        // Automatically pause simulation when browser tab is hidden
+        // Automatically pause simulation when browser tab is hidden to save battery/GPU
         this.boundVisibilityChange = () => {
             if (document.hidden && !this.paused) {
                 this.pause();
             }
         };
         document.addEventListener('visibilitychange', this.boundVisibilityChange);
+    }
+
+    setCongestionZone(startFrac, endFrac, severity = 'jammed') {
+        this.congestionZone = {
+            startFrac: Math.max(0, Math.min(0.95, Number(startFrac || 0))),
+            endFrac: Math.max(0.05, Math.min(1, Number(endFrac || 0))),
+            severity,
+        };
+        this.congestionAlertNotified = false;
+    }
+
+    clearCongestionZone() {
+        this.congestionZone = null;
+        this.congestionAlertNotified = false;
+    }
+
+    evaluateCongestionAt(progress) {
+        if (!this.congestionZone) {
+            return { speedMultiplier: 1.0, braking: false, approachingJam: false, inJam: false };
+        }
+        const { startFrac, endFrac, severity } = this.congestionZone;
+        const approachStart = Math.max(0, startFrac - 0.14);
+        const approachingJam = progress >= approachStart && progress < endFrac;
+        const inJam = progress >= startFrac && progress <= endFrac;
+
+        if (inJam) {
+            return {
+                speedMultiplier: severity === 'jammed' ? 0.22 : 0.45,
+                braking: true,
+                approachingJam: true,
+                inJam: true,
+            };
+        }
+        if (approachingJam) {
+            return {
+                speedMultiplier: 0.65,
+                braking: true,
+                approachingJam: true,
+                inJam: false,
+            };
+        }
+        return { speedMultiplier: 1.0, braking: false, approachingJam: false, inJam: false };
     }
 
     loadRoute(route) {
@@ -105,8 +131,7 @@ export class SimulationController {
         this.smoothBearing = calculateBearing(coords[0], coords[1]);
         this.cameraBearing = this.smoothBearing;
 
-        this.trafficAndRoute?.updateVanProgress(0);
-        this.threeWorld.updateVehiclePosition(
+        this.vanOverlay?.updateVehiclePosition(
             coords[0][0],
             coords[0][1],
             this.smoothBearing,
@@ -114,7 +139,7 @@ export class SimulationController {
             true,
             { braking: false }
         );
-        this.threeWorld.triggerSelectionPulse?.(1100);
+        this.mapEngine?.updateProgressSplit(this.coords, 0, coords[0]);
 
         this.emitTelemetry(0);
         this.emitState();
@@ -157,11 +182,22 @@ export class SimulationController {
         const adaptedRoute = {
             ...newRoute,
             coordinates: divertedCoords,
+            lat_lngs: divertedCoords.map(c => [c[1], c[0]]),
             distance_km: Number((Number(newRoute.distance_km || 0) * ratio).toFixed(2)),
             duration_minutes: Math.max(1, Math.round(Number(newRoute.duration_minutes || 1) * ratio)),
+            traffic_segments: [
+                {
+                    speed: 'NORMAL',
+                    status: 'smooth',
+                    color: '#059669',
+                    label: 'Arus Lancar',
+                    coordinates: divertedCoords,
+                },
+            ],
         };
 
         this.pause();
+        this.clearCongestionZone();
         this.coords = divertedCoords;
         this.totalDistanceKm = adaptedRoute.distance_km;
         this.totalDurationMin = adaptedRoute.duration_minutes;
@@ -174,11 +210,10 @@ export class SimulationController {
         }
         this.totalMeters = Math.max(1, acc);
         this.progress = 0;
-        this.congestionAlertNotified = false;
 
         const nextBearing = calculateBearing(divertedCoords[0], divertedCoords[1]);
-        this.trafficAndRoute?.updateVanProgress(0);
-        this.threeWorld.updateVehiclePosition(
+        this.smoothBearing = nextBearing;
+        this.vanOverlay?.updateVehiclePosition(
             this.currentLngLat[0],
             this.currentLngLat[1],
             nextBearing,
@@ -200,12 +235,11 @@ export class SimulationController {
         if (this.progress >= 1) {
             this.progress = 0;
             this.congestionAlertNotified = false;
-            this.trafficAndRoute?.updateVanProgress(0);
-            this.routeRenderer.renderRoutes(this.routeRenderer.activeRouteData, false);
+            this.mapEngine?.updateProgressSplit(this.coords, 0, this.coords[0]);
         }
 
         this.paused = false;
-        this.threeWorld.setSimulationActive?.(true);
+        this.vanOverlay?.setSimulationActive?.(true);
         this.lastFrameTs = performance.now();
         this.emitState();
         this.animFrameId = requestAnimationFrame(ts => this.tick(ts));
@@ -213,8 +247,8 @@ export class SimulationController {
 
     pause() {
         this.paused = true;
-        this.threeWorld.setSimulationActive?.(false);
-        this.threeWorld.setVehicleBraking?.(this.progress >= 0.99);
+        this.vanOverlay?.setSimulationActive?.(false);
+        this.vanOverlay?.setVehicleBraking?.(this.progress >= 0.99);
         if (this.animFrameId) {
             cancelAnimationFrame(this.animFrameId);
             this.animFrameId = null;
@@ -232,8 +266,7 @@ export class SimulationController {
         this.smoothBearing = calculateBearing(this.coords[0], this.coords[1]);
         this.cameraBearing = this.smoothBearing;
 
-        this.trafficAndRoute?.updateVanProgress(0);
-        this.threeWorld.updateVehiclePosition(
+        this.vanOverlay?.updateVehiclePosition(
             this.coords[0][0],
             this.coords[0][1],
             this.smoothBearing,
@@ -241,10 +274,7 @@ export class SimulationController {
             true,
             { braking: false }
         );
-
-        if (this.routeRenderer.activeRouteData) {
-            this.routeRenderer.renderRoutes(this.routeRenderer.activeRouteData, false);
-        }
+        this.mapEngine?.updateProgressSplit(this.coords, 0, this.coords[0]);
         this.emitTelemetry(0);
         this.emitState();
     }
@@ -262,26 +292,21 @@ export class SimulationController {
     }
 
     /**
-     * Follow-Cam 3D: locks behind mbg-van.glb at pitch 64, zoom 17.5 with damped bearing lerp.
+     * Follow-Cam: smoothly tracks the delivery van with damped heading and 3D tilt (when Vector Map is active).
      */
     toggleFollowCam(forceState = null) {
         this.followCamActive = forceState !== null ? Boolean(forceState) : !this.followCamActive;
         this.followCamPausedByDrag = false;
         this.emitFollowCam();
 
-        const map = this.mapEngine.getMap();
+        const map = this.mapEngine?.getMap?.();
         if (this.followCamActive && map && this.currentLngLat) {
-            this.cameraBearing = map.getBearing();
-            const padding = typeof this.mapEngine.getCameraPadding === 'function'
-                ? this.mapEngine.getCameraPadding()
-                : undefined;
-            map.easeTo({
-                center: this.currentLngLat,
-                pitch: 64,
-                zoom: 17.5,
-                bearing: this.smoothBearing,
-                padding,
-                duration: 650,
+            this.cameraBearing = map.getHeading?.() || this.smoothBearing;
+            this.mapEngine.moveCamera({
+                center: { lat: this.currentLngLat[1], lng: this.currentLngLat[0] },
+                zoom: 17.2,
+                tilt: this.mapEngine.isVectorMap() ? 60 : 0,
+                heading: this.mapEngine.isVectorMap() ? this.smoothBearing : 0,
             });
         }
     }
@@ -292,15 +317,10 @@ export class SimulationController {
         const dt = Math.min(0.08, (ts - (this.lastFrameTs || ts)) / 1000);
         this.lastFrameTs = ts;
 
-        // Arrival deceleration approaching school destination
         const arrivalBraking = this.progress > 0.90;
         const arrivalFactor = arrivalBraking ? Math.max(0.16, (1 - this.progress) / 0.10) : 1.0;
 
-        // Dynamic 3D Traffic & Congestion deceleration
-        const trafficEval = this.trafficAndRoute
-            ? this.trafficAndRoute.evaluateVanTraffic(this.progress)
-            : { speedMultiplier: 1.0, braking: false, approachingJam: false, inJam: false };
-
+        const trafficEval = this.evaluateCongestionAt(this.progress);
         if (trafficEval.approachingJam && !this.congestionAlertNotified) {
             this.congestionAlertNotified = true;
             this.onApproachCongestion?.();
@@ -339,31 +359,25 @@ export class SimulationController {
         const isArrived = this.progress >= 1;
         const isBraking = isArrived || arrivalBraking || trafficEval.braking;
 
-        this.trafficAndRoute?.updateVanProgress(this.progress);
-        this.threeWorld.updateVehiclePosition(lng, lat, this.smoothBearing, true, false, {
+        this.vanOverlay?.updateVehiclePosition(lng, lat, this.smoothBearing, true, false, {
             braking: isBraking,
         });
-        this.routeRenderer.updateProgressSplit(this.coords, segIdx + segT, [lng, lat]);
+        this.mapEngine?.updateProgressSplit(this.coords, segIdx + segT, [lng, lat]);
 
-        // Damped 3D Follow-Cam (pitch: 64, zoom: 17.5) with drawer-aware visible viewport padding
-        const map = this.mapEngine.getMap();
+        const map = this.mapEngine?.getMap?.();
         if (this.followCamActive && map) {
             const camDiff = shortestAngleDelta(this.cameraBearing, this.smoothBearing);
             const camAlpha = 1 - Math.exp(-4.8 * dt);
             this.cameraBearing = (this.cameraBearing + camDiff * camAlpha + 360) % 360;
 
-            const currentZoom = map.getZoom();
-            const dampedZoom = currentZoom + (17.5 - currentZoom) * (1 - Math.exp(-3.5 * dt));
-            const padding = typeof this.mapEngine.getCameraPadding === 'function'
-                ? this.mapEngine.getCameraPadding()
-                : undefined;
+            const currentZoom = map.getZoom?.() ?? 16;
+            const dampedZoom = currentZoom + (17.2 - currentZoom) * (1 - Math.exp(-3.5 * dt));
 
-            map.jumpTo({
-                center: [lng, lat],
-                bearing: this.cameraBearing,
-                pitch: 64,
+            this.mapEngine.moveCamera({
+                center: { lat, lng },
                 zoom: dampedZoom,
-                padding,
+                tilt: this.mapEngine.isVectorMap() ? 60 : 0,
+                heading: this.mapEngine.isVectorMap() ? this.cameraBearing : 0,
             });
         }
 
@@ -435,13 +449,17 @@ export class SimulationController {
 
                 this.currentLngLat = [lng, lat];
                 this.smoothBearing = bearing;
-                this.threeWorld.updateVehiclePosition(lng, lat, bearing, true, false, {
+                this.vanOverlay?.updateVehiclePosition(lng, lat, bearing, true, false, {
                     braking: speed < 6,
                 });
 
                 if (this.followCamActive) {
-                    const map = this.mapEngine.getMap();
-                    map?.easeTo({ center: [lng, lat], bearing, pitch: 64, zoom: 17.5, duration: 500 });
+                    this.mapEngine?.moveCamera({
+                        center: { lat, lng },
+                        zoom: 17.2,
+                        tilt: this.mapEngine.isVectorMap() ? 60 : 0,
+                        heading: this.mapEngine.isVectorMap() ? bearing : 0,
+                    });
                 }
 
                 if (typeof this.onTelemetryUpdate === 'function') {
@@ -468,15 +486,22 @@ export class SimulationController {
         }
 
         if (!navigator.geolocation) {
-            if (typeof onUpdate === 'function') onUpdate({ active: false, error: 'Geolocation tidak didukung.' });
+            if (typeof onUpdate === 'function') {
+                onUpdate({ active: false, error: 'Geolocation tidak didukung.' });
+            }
             return false;
         }
 
         const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
         this.deviceWatchId = navigator.geolocation.watchPosition(
             pos => {
-                const speedKmh = pos.coords.speed ? Math.max(0, Number((pos.coords.speed * 3.6).toFixed(1))) : 0;
-                const bearing = pos.coords.heading !== null && !Number.isNaN(pos.coords.heading) ? pos.coords.heading : 0;
+                const speedKmh = pos.coords.speed
+                    ? Math.max(0, Number((pos.coords.speed * 3.6).toFixed(1)))
+                    : 0;
+                const bearing =
+                    pos.coords.heading !== null && !Number.isNaN(pos.coords.heading)
+                        ? pos.coords.heading
+                        : 0;
 
                 fetch(`/api/distributions/${distributionId}/location`, {
                     method: 'POST',
@@ -544,8 +569,8 @@ export class SimulationController {
             navigator.geolocation.clearWatch(this.deviceWatchId);
             this.deviceWatchId = null;
         }
-        const map = this.mapEngine.getMap();
-        map?.off('dragstart', this.boundDragStart);
+        this.dragListener?.remove?.();
+        this.dragListener = null;
         document.removeEventListener('visibilitychange', this.boundVisibilityChange);
     }
 }

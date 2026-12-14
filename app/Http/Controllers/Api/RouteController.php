@@ -16,6 +16,7 @@ class RouteController extends Controller
             'from_lng' => ['required', 'numeric', 'between:-180,180'],
             'to_lat' => ['required', 'numeric', 'between:-90,90'],
             'to_lng' => ['required', 'numeric', 'between:-180,180'],
+            'departure_time' => ['nullable', 'regex:/^\d{2}:\d{2}$/'],
             'avoid_polygon' => ['nullable', 'string', 'max:4096'],
         ]);
 
@@ -33,7 +34,8 @@ class RouteController extends Controller
                 (float) $validated['from_lng'],
                 (float) $validated['to_lat'],
                 (float) $validated['to_lng'],
-                $avoidPolygon
+                $avoidPolygon,
+                $validated['departure_time'] ?? null
             );
 
             return response()->json($route);

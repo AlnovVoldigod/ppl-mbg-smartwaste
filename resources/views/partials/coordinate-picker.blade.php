@@ -73,4 +73,14 @@
         </button>
         <span class="text-[10px] text-[#64748B]">Cakupan Surabaya–Sidoarjo</span>
     </div>
+
+    @php
+        $pickerConfig = [
+            'provider' => config('maps.provider', 'google'),
+            'google_browser_key' => config('maps.google.browser_key'),
+            'google_map_id' => config('maps.google.map_id'),
+            'bounds' => config('maps.bounds.surabaya_sidoarjo'),
+        ];
+    @endphp
+    <script type="application/json" data-picker-config>{!! json_encode($pickerConfig, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) !!}</script>
 </div>

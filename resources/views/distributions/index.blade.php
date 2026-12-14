@@ -155,17 +155,24 @@
                             </td>
                             <td class="py-3.5 px-3 text-right font-mono whitespace-nowrap tabular-nums">
                                 @if($dist->received_portions !== null)
-                                    <span class="font-semibold text-[#0D5C46]">{{ number_format($dist->received_portions, 0, ',', '.') }}</span>
-                                    @if($dist->discrepancy != 0)
-                                        <span class="text-[10px] block text-[#C23030]">({{ $dist->discrepancy > 0 ? '+'.$dist->discrepancy : $dist->discrepancy }})</span>
+                                    <span class="font-semibold {{ $dist->discrepancy === 0 ? 'text-[#0D5C46]' : ($dist->discrepancy < 0 ? 'text-[#C23030]' : 'text-[#B45309]') }}">{{ number_format($dist->received_portions, 0, ',', '.') }}</span>
+                                    @if($dist->discrepancy < 0)
+                                        <span class="text-[10px] block font-semibold text-[#C23030]" title="{{ $dist->discrepancy_notes }}">Kurang {{ $dist->discrepancy }}</span>
+                                    @elseif($dist->discrepancy > 0)
+                                        <span class="text-[10px] block font-semibold text-[#B45309]" title="{{ $dist->discrepancy_notes }}">Lebih +{{ $dist->discrepancy }}</span>
+                                    @else
+                                        <span class="text-[10px] block text-[#0D5C46]">Sesuai</span>
                                     @endif
                                 @else
-                                    <span class="text-[#8C8A82]">&mdash;</span>
+                                    <span class="text-[#8C8A82]">Menunggu</span>
                                 @endif
                             </td>
                             <td class="py-3.5 px-3.5 whitespace-nowrap">
                                 @if($dist->status === 'Diterima')
                                     <span class="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[#0D5C46]"><span class="w-1.5 h-1.5 rounded-full bg-[#0D5C46]"></span>Diterima</span>
+                                    @if($dist->confirmedByUser)
+                                    <span class="block text-[10px] text-[#8C8A82] mt-0.5 truncate max-w-[140px]" title="Dikonfirmasi oleh {{ $dist->confirmedByUser->name }}">Oleh {{ $dist->confirmedByUser->name }}</span>
+                                    @endif
                                 @elseif($dist->status === 'Dalam Perjalanan')
                                     <span class="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-blue-700"><span class="w-1.5 h-1.5 rounded-full bg-blue-600 mbg-live-pulse"></span>Dalam Perjalanan</span>
                                 @else
