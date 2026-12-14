@@ -23,17 +23,27 @@ class MbgAiAdvisorService
         $model = trim((string) config('maps.gemini.model', 'gemini-3.5-flash-lite')) ?: 'gemini-3.5-flash-lite';
 
         if ($apiKey !== '') {
-            $geminiResult = $this->queryGemini($apiKey, $model, $user, $focus, $snapshot);
-            if ($geminiResult !== null) {
-                return [
-                    'provider' => 'google_ai_studio',
-                    'provider_label' => 'Google AI Studio · ' . $model,
-                    'gemini_configured' => true,
-                    'focus' => $focus,
-                    'generated_at' => now()->format('H:i') . ' WIB',
-                    'snapshot' => $snapshot['public_metrics'],
-                    'analysis' => $geminiResult,
-                ];
+            $candidates = array_values(array_unique(array_filter([
+                $model,
+                'gemini-flash-lite-latest',
+                'gemini-3.5-flash',
+                'gemini-2.5-flash-lite',
+                'gemini-flash-latest',
+            ])));
+
+            foreach ($candidates as $candidateModel) {
+                $geminiResult = $this->queryGemini($apiKey, $candidateModel, $user, $focus, $snapshot);
+                if ($geminiResult !== null) {
+                    return [
+                        'provider' => 'google_ai_studio',
+                        'provider_label' => 'Google AI Studio · ' . $candidateModel,
+                        'gemini_configured' => true,
+                        'focus' => $focus,
+                        'generated_at' => now()->format('H:i') . ' WIB',
+                        'snapshot' => $snapshot['public_metrics'],
+                        'analysis' => $geminiResult,
+                    ];
+                }
             }
         }
 
