@@ -20,7 +20,7 @@ class MbgAiAdvisorService
     {
         $snapshot = $this->buildOperationalSnapshot($user, $range);
         $apiKey = trim((string) config('maps.gemini.api_key', ''));
-        $model = trim((string) config('maps.gemini.model', 'gemini-2.5-flash')) ?: 'gemini-2.5-flash';
+        $model = trim((string) config('maps.gemini.model', 'gemini-3.5-flash-lite')) ?: 'gemini-3.5-flash-lite';
 
         if ($apiKey !== '') {
             $geminiResult = $this->queryGemini($apiKey, $model, $user, $focus, $snapshot);

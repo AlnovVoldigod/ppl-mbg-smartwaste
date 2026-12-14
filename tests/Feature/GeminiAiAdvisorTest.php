@@ -27,7 +27,7 @@ class GeminiAiAdvisorTest extends TestCase
     {
         config([
             'maps.gemini.api_key' => 'AIzaFakeGeminiStudioKeyForTestOnly',
-            'maps.gemini.model' => 'gemini-2.5-flash',
+            'maps.gemini.model' => 'gemini-3.5-flash-lite',
         ]);
 
         Http::fake([
